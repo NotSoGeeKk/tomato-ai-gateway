@@ -25,7 +25,10 @@
   stream/tool/usage normalization; fallback on any provider error (400 only if all reject); live suite green
   - Live models (checked 2026-12-21): groq gpt-oss-120b / qwen3.8-27b / gpt-oss-20b; openrouter llama-3.3-70b;
     gemini 3.5-flash-lite / 2.5-flash. Groq + gemini-2.5-flash prices unverified (see catalog.py).
-- [ ] **M7** trace pipeline: Redis Stream -> `/internal/traces/drain` -> Postgres
+- [x] **M7** traces: one per request (route, model, tokens, ₹, latency/TTFT/provider/overhead, fallbacks,
+  chaos, session); XADD after the last byte (200 ms cap, drop+count on failure) -> consumer-group drain
+  (idempotent, reclaims crashed drains) -> Postgres; dashboard at `/admin` (p50/p95, error rate, spend by
+  team, provider health incl. hidden fallback failures, trace explorer); GitHub Actions cron + drain-on-read
 - [ ] **M2** retries + backoff + deadline, Redis circuit breaker, live "fastest" stats
 - [ ] **M3** RPM limits + token/₹ budgets (reserve -> settle), clear 429s
 - [ ] **M5** PII redaction (phone/email/Aadhaar+Verhoeff/PAN), blocked topics, JSON-schema repair

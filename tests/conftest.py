@@ -10,6 +10,9 @@ os.environ.update(
         "ENABLE_EVAL_HOOKS": "true",
         "MOCK_LATENCY_MS": "0",
         "MOCK_TOKEN_DELAY_MS": "0",
+        "TRACE_STREAM": "tomato:traces:test",
+        "ADMIN_TOKEN": "test-admin-token",
+        "WORKER_SECRET": "test-worker-secret",
     }
 )
 # Default: hermetic (mock providers only). RUN_LIVE=1 uses the real keys from .env and no
@@ -32,15 +35,39 @@ import pytest  # noqa: E402
 
 from scripts.migrate import migrate  # noqa: E402
 from tomato.config import get_settings  # noqa: E402
+from tomato.control.app import app as control_app  # noqa: E402
 from tomato.gateway.app import app as gateway_app  # noqa: E402
-from tomato.resources import close_all  # noqa: E402
+from tomato.resources import close_all, redis_client  # noqa: E402
+from tomato.worker.app import app as worker_app  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
 async def _db():
     await migrate(get_settings().database_url)
+    redis = await redis_client.get()
+    await redis.delete(get_settings().trace_stream)
     yield
     await close_all()
+
+
+def _client(app, base: str) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base)
+
+
+@pytest.fixture
+async def control():
+    async with _client(control_app, "http://cp") as client:
+        yield client
+
+
+@pytest.fixture
+async def worker():
+    async with _client(worker_app, "http://wk") as client:
+        yield client
+
+
+ADMIN = {"Authorization": "Bearer test-admin-token"}
+WORKER = {"Authorization": "Bearer test-worker-secret"}
 
 
 @pytest.fixture

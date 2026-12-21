@@ -27,6 +27,15 @@ curl -N localhost:8000/v1/chat/completions -H "Authorization: Bearer $KEY" \
 
 Or use any OpenAI SDK with `base_url="http://localhost:8000/v1"`.
 
+## Observability
+
+- Every chat request emits a trace after its last byte; `X-Tomato-Session: <id>` groups an agent run.
+- Dashboard: `/admin` (sign in with `ADMIN_TOKEN`). API: `/api/control/metrics?window=1h|24h|7d&team_id=`,
+  `/api/control/traces?session_id=&status=`, `/api/control/traces/{request_id}` (Bearer `ADMIN_TOKEN`).
+- Traces reach Postgres via `/internal/traces/drain` (Bearer `WORKER_SECRET`), called by the
+  `drain-traces` GitHub Actions cron (set repo secrets `TOMATO_URL`, `WORKER_SECRET`) and by the dashboard
+  before each read.
+
 ## Tests
 
 ```bash

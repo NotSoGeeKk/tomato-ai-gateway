@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     # Auth cache
     auth_cache_ttl_s: int = 30
 
+    # Traces: gateway -> Redis Stream -> drain -> Postgres
+    trace_stream: str = "tomato:traces"
+    trace_stream_maxlen: int = 200_000  # backlog cap if the drain stops running
+    trace_emit_timeout_ms: int = 200  # never hold a request longer than this for tracing
+
     @field_validator("mock_providers", mode="before")
     @classmethod
     def _split_csv(cls, v: object) -> object:

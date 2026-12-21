@@ -1,0 +1,34 @@
+# Moves queued traces (Redis Stream) into Postgres. Vercel Hobby has no always-on
+# workers, so this cron is the trace pipeline's heartbeat. The dashboard also drains
+# before every read, so it is never staler than one refresh.
+#
+# Repo settings -> Secrets and variables -> Actions:
+#   TOMATO_URL     e.g. https://your-app.vercel.app   (secret or variable)
+#   WORKER_SECRET  same value as the deployment's WORKER_SECRET env var
+name: drain-traces
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # GitHub's minimum; runs can be delayed under load
+  workflow_dispatch: {}
+
+concurrency:
+  group: drain-traces
+  cancel-in-progress: false
+
+jobs:
+  drain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Drain trace queue
+        env:
+          TOMATO_URL: ${{ secrets.TOMATO_URL || vars.TOMATO_URL }}
+          WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
+        run: |
+          if [ -z "$TOMATO_URL" ] || [ -z "$WORKER_SECRET" ]; then
+            echo "TOMATO_URL / WORKER_SECRET not configured; skipping."; exit 0
+          fi
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer $WORKER_SECRET" \
+            "$TOMATO_URL/internal/traces/drain?max_seconds=50"

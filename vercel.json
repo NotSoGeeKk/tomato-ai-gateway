@@ -1,15 +1,45 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
-    "api/*.py": { "maxDuration": 300 }
+    "api/gateway.py": {
+      "maxDuration": 300
+    },
+    "api/worker.py": {
+      "maxDuration": 300
+    },
+    "api/control.py": {
+      "maxDuration": 60,
+      "includeFiles": "tomato/control/static/**"
+    }
   },
   "rewrites": [
-    { "source": "/v1/:path*", "destination": "/api/gateway" },
-    { "source": "/api/eval/:path*", "destination": "/api/gateway" },
-    { "source": "/healthz", "destination": "/api/gateway" },
-    { "source": "/api/control/:path*", "destination": "/api/control" },
-    { "source": "/admin/:path*", "destination": "/api/control" },
-    { "source": "/admin", "destination": "/api/control" },
-    { "source": "/internal/:path*", "destination": "/api/worker" }
+    {
+      "source": "/v1/:path*",
+      "destination": "/api/gateway"
+    },
+    {
+      "source": "/api/eval/:path*",
+      "destination": "/api/gateway"
+    },
+    {
+      "source": "/healthz",
+      "destination": "/api/gateway"
+    },
+    {
+      "source": "/api/control/:path*",
+      "destination": "/api/control"
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "/api/control"
+    },
+    {
+      "source": "/admin",
+      "destination": "/api/control"
+    },
+    {
+      "source": "/internal/:path*",
+      "destination": "/api/worker"
+    }
   ]
 }
