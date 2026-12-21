@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/*.py": { "maxDuration": 300 }
+  },
+  "rewrites": [
+    { "source": "/v1/:path*", "destination": "/api/gateway" },
+    { "source": "/api/eval/:path*", "destination": "/api/gateway" },
+    { "source": "/healthz", "destination": "/api/gateway" },
+    { "source": "/api/control/:path*", "destination": "/api/control" },
+    { "source": "/admin/:path*", "destination": "/api/control" },
+    { "source": "/admin", "destination": "/api/control" },
+    { "source": "/internal/:path*", "destination": "/api/worker" }
+  ]
+}
