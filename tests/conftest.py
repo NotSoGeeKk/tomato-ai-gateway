@@ -96,3 +96,19 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.skip(reason="live test: set RUN_LIVE=1"))
         elif LIVE and not is_live:
             item.add_marker(pytest.mark.skip(reason="hermetic test: run without RUN_LIVE"))
+
+
+@pytest.fixture(autouse=True)
+async def _fresh_resilience_state(monkeypatch):
+    """Each test starts with closed breakers, no latency stats, no cached routes, and
+    near-instant backoff (timing-sensitive tests override these explicitly)."""
+    from tomato.gateway import breaker
+    from tomato.gateway.routes import invalidate_routes
+
+    s = get_settings()
+    monkeypatch.setattr(s, "retry_backoff_base_ms", 1)
+    monkeypatch.setattr(s, "retry_backoff_max_ms", 5)
+    monkeypatch.setattr(s, "cb_state_cache_s", 0.0)
+    await breaker.reset()
+    invalidate_routes()
+    yield

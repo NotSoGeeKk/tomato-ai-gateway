@@ -34,20 +34,30 @@ class ProviderError(Exception):
         kind: str,
         status: int | None = None,
         retryable: bool | None = None,
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(f"{provider}: {message}")
         self.provider = provider
         self.message = message
         self.kind = kind
         self.status = status
+        self.retry_after = retry_after  # seconds, from a 429/503 Retry-After header
         self.retryable = (
             retryable
             if retryable is not None
             else kind in {"rate_limited", "server_error", "timeout", "connection", "chaos"}
         )
 
+    @property
+    def counts_against_provider(self) -> bool:
+        """Does this failure say something about the provider's health (circuit breaker)?
+        A 400 is about the client's request, so it doesn't."""
+        return self.kind != "bad_request"
+
     @classmethod
-    def from_status(cls, provider: str, status: int, message: str) -> "ProviderError":
+    def from_status(
+        cls, provider: str, status: int, message: str, retry_after: float | None = None
+    ) -> "ProviderError":
         if status == 429:
             kind = "rate_limited"
         elif status >= 500:
@@ -59,8 +69,23 @@ class ProviderError(Exception):
         else:
             kind = "bad_request"
         return cls(
-            provider, message, kind=kind, status=status, retryable=status in RETRYABLE_STATUSES
+            provider,
+            message,
+            kind=kind,
+            status=status,
+            retryable=status in RETRYABLE_STATUSES,
+            retry_after=retry_after,
         )
+
+
+def parse_retry_after(value: str | None) -> float | None:
+    """Retry-After in seconds (the HTTP-date form is rare from LLM APIs; ignored)."""
+    if not value:
+        return None
+    try:
+        return max(float(value), 0.0)
+    except ValueError:
+        return None
 
 
 class Provider(ABC):

@@ -1,8 +1,9 @@
 """POST /v1/chat/completions: the hot path.
 
-Current stages: validate -> build chain -> try providers in order (chaos header skips a
-provider) -> respond -> emit trace (after the last byte). Rate limits, budgets, guardrails,
-cache and retries/breaker slot into this file in later milestones.
+Stages: validate -> resolve policy (route / alias / team default) -> build chain ->
+attempt loop (chaos, circuit breaker, retries, backoff, timeouts; see resilience.py) ->
+respond -> post-response work: breaker success record + trace (after the last byte).
+Rate limits, budgets, guardrails and cache slot into this file in later milestones.
 
 Streaming rule: we pull the FIRST chunk from a provider before sending any bytes to the
 client. Until then a failure can fall back to the next provider; after it, a failure
@@ -19,9 +20,14 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from tomato.catalog import ModelSpec
+from tomato.config import get_settings
 from tomato.errors import all_providers_failed, invalid_request
+from tomato.gateway import breaker
 from tomato.gateway.auth import Principal
+from tomato.gateway.resilience import AllProvidersFailed, run_chain
 from tomato.gateway.router import build_chain
+from tomato.gateway.routes import ROUTE_HEADER, resolve
 from tomato.observability.trace import TraceContext, emit
 from tomato.providers import ProviderError, available_models, registry
 
@@ -80,82 +86,92 @@ async def handle_chat(
         raise invalid_request("Request body is not valid JSON.") from None
     body = validate_body(raw)
 
+    s = get_settings()
     stream = bool(body.get("stream"))
     include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
     chaos = parse_chaos(request.headers.get(CHAOS_HEADER))
-    ctx.requested_model = body.get("model", "auto")
+    requested = body.get("model", "auto")
+    ctx.requested_model = requested
     ctx.stream = stream
     ctx.chaos = sorted(chaos)
 
+    models = available_models()
+    resolution = await resolve(requested, request.headers.get(ROUTE_HEADER), principal, models)
+    ctx.routing_policy = resolution.policy
+    if resolution.route:
+        ctx.metadata["route"] = resolution.route
+    await breaker.refresh()  # cached; gives "fastest" its live latency numbers
     chain = build_chain(
-        body.get("model", "auto"),
-        principal.routing_policy,
-        available_models(),
+        requested,
+        resolution.policy,
+        models,
         needs_tools=bool(body.get("tools")),
+        allow=resolution.allow,
+        latency=breaker.latency_ms,
     )
     if not chain:
         raise all_providers_failed("No providers are configured for this request.")
-
     providers = registry()
-    attempts = ctx.attempts
 
-    for model in chain:
-        if model.provider in chaos:
-            attempts.append({"model": model.id, "error": "chaos"})
-            continue
-        provider = providers[model.provider]
+    async def complete(model: ModelSpec) -> dict[str, Any]:
+        return await providers[model.provider].complete(body, model)
+
+    async def open_stream(model: ModelSpec):
+        upstream = providers[model.provider].stream(body, model)
         try:
-            if not stream:
-                with ctx.provider_timer():
-                    result = await provider.complete(body, model)
-                ctx.served_by(model)
-                ctx.record_usage(result.get("usage"), model)
-                result["model"] = model.id
-                result["usage"] = public_usage(result.get("usage"))
-                ctx.mark_first_byte()
-                return JSONResponse(
-                    result, headers=_headers(ctx), background=BackgroundTask(emit, ctx)
-                )
-
-            upstream = provider.stream(body, model)
-            with ctx.provider_timer():
-                first = await anext(upstream)  # fallback is still possible until this returns
-        except ProviderError as e:
-            # Always try the next provider: see ProviderError for why even 4xx falls back.
-            attempts.append(
-                {"model": model.id, "error": e.kind, "status": e.status, "message": e.message}
-            )
-            continue
+            first = await anext(upstream)  # fallback is still possible until this returns
         except StopAsyncIteration:
-            attempts.append({"model": model.id, "error": "empty_stream"})
-            continue
+            raise ProviderError(model.provider, "empty stream", kind="server_error") from None
+        except BaseException:
+            await upstream.aclose()  # timeout/cancel: don't leak the HTTP stream
+            raise
+        return first, upstream
 
-        ctx.served_by(model)
-        headers = _headers(ctx)
-        headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-        return StreamingResponse(
-            _relay(ctx, first, upstream, model, include_usage),
-            media_type="text/event-stream",
-            headers=headers,
-        )
+    try:
+        if not stream:
+            model, result, _ = await run_chain(ctx, chain, chaos, complete, s.attempt_timeout_s)
+        else:
+            model, (first, upstream), _ = await run_chain(
+                ctx, chain, chaos, open_stream, s.first_token_timeout_s
+            )
+    except AllProvidersFailed:
+        real = [a for a in ctx.attempts if a["error"] not in ("chaos", "circuit_open")]
+        if real and all(a["error"] == "bad_request" for a in real):
+            # Every provider that saw the request rejected it: it's the client's request.
+            raise invalid_request(
+                f"Provider rejected the request: {real[0].get('message', '')}"
+            ) from None
+        tried = ", ".join(f"{a['model']} ({a['error']})" for a in ctx.attempts)
+        raise all_providers_failed(f"All providers failed. Tried: {tried}") from None
 
-    real = [a for a in attempts if a["error"] != "chaos"]
-    if real and all(a["error"] == "bad_request" for a in real):
-        # Every provider that saw the request rejected it: it's the client's request.
-        raise invalid_request(f"Provider rejected the request: {real[0]['message']}")
-    tried = ", ".join(f"{a['model']} ({a['error']})" for a in attempts)
-    raise all_providers_failed(f"All providers failed. Tried: {tried}")
+    ctx.served_by(model)
+    if not stream:
+        ctx.record_usage(result.get("usage"), model)
+        result["model"] = model.id
+        result["usage"] = public_usage(result.get("usage"))
+        ctx.mark_first_byte()
+        return JSONResponse(result, headers=_headers(ctx), background=BackgroundTask(emit, ctx))
+
+    headers = _headers(ctx)
+    headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        _relay(ctx, first, upstream, model, include_usage),
+        media_type="text/event-stream",
+        headers=headers,
+    )
 
 
 async def _relay(
     ctx: TraceContext,
     first: dict[str, Any],
     upstream: AsyncIterator[dict[str, Any]],
-    model,
+    model: ModelSpec,
     include_usage: bool,
 ) -> AsyncIterator[bytes]:
-    """Forward provider chunks as SSE. The trace is emitted after [DONE] has been sent,
-    i.e. after the hot path ends; on client disconnect it is emitted anyway (shielded)."""
+    """Forward provider chunks as SSE. A gap longer than STREAM_IDLE_TIMEOUT_S ends the
+    stream with an error event. The trace is emitted after [DONE] has been sent, i.e.
+    after the hot path ends; on client disconnect it is emitted anyway (shielded)."""
+    idle = get_settings().stream_idle_timeout_s
     try:
         try:
             chunk: dict[str, Any] | None = first
@@ -169,9 +185,16 @@ async def _relay(
                     ctx.mark_first_byte()
                     yield _sse(chunk)
                 with ctx.provider_timer():
-                    chunk = await anext(upstream, None)
+                    try:
+                        async with asyncio.timeout(idle):
+                            chunk = await anext(upstream, None)
+                    except TimeoutError:
+                        raise ProviderError(
+                            model.provider, f"stream stalled for {idle:.0f}s", kind="timeout"
+                        ) from None
         except ProviderError as e:
             ctx.stream_failed(e.message)
+            ctx.after_response.append(lambda: breaker.record(model.provider, False))
             yield _sse(
                 {
                     "error": {
@@ -218,5 +241,6 @@ def _headers(ctx: TraceContext) -> dict[str, str]:
         "X-Tomato-Model": ctx.model or "",
         "X-Tomato-Provider": ctx.provider or "",
         "X-Tomato-Fallbacks": str(len(ctx.attempts)),
+        "X-Tomato-Policy": ctx.routing_policy or "",
         "Server-Timing": ctx.server_timing(),
     }

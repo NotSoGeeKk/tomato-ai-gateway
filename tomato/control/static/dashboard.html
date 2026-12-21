@@ -125,7 +125,7 @@
     </div>
     <div class="card wide">
       <h2>Providers</h2>
-      <p class="desc">Error rate includes failed attempts that fallback hid from users. Latency is provider time only.</p>
+      <p class="desc">Circuit is live breaker state. Error rate includes failed attempts that fallback hid from users. Latency is provider time only.</p>
       <div class="scroll" id="providers"></div>
     </div>
     <div class="card wide">
@@ -314,6 +314,12 @@ function table(cols, rows) {
   return `<table><thead><tr>${cols.map(c => `<th class="${c.num ? "num" : ""}">${esc(c.h)}</th>`).join("")}</tr></thead><tbody>${
     rows.map(r => `<tr${r.__attrs || ""}>${cols.map(c => `<td class="${c.num ? "num" : ""}">${c.html ? c.v(r) : esc(c.v(r))}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
+const circuitPill = (b) => {
+  if (!b) return '<span class="pill" style="--c:var(--text-muted)">no data</span>';
+  const c = { closed: "var(--good)", half_open: "var(--warning)", open: "var(--critical)" }[b.state] || "var(--text-muted)";
+  const label = b.state === "open" ? `open · ${Math.ceil(b.open_for_s)}s left` : b.state.replace("_", "-");
+  return `<span class="pill" style="--c:${c}">${esc(label)}</span>`;
+};
 const statusPill = (s, code) => {
   const c = s === "ok" ? (code >= 400 ? "var(--warning)" : "var(--good)") : "var(--critical)";
   return `<span class="pill" style="--c:${c}">${esc(s === "ok" ? "ok" : s)} ${esc(code)}</span>`;
@@ -329,7 +335,8 @@ async function load() {
     if (state.team) tq.set("team_id", state.team); if (state.session) tq.set("session_id", state.session); if (state.status) tq.set("status", state.status);
     // Sequential on purpose: the metrics call drains queued traces into the store first.
     const m = await api("/api/control/metrics?" + qs);
-    const t = await api("/api/control/traces?" + tq);
+    const [t, b] = await Promise.all([api("/api/control/traces?" + tq), api("/api/control/breakers").catch(() => ({ data: {} }))]);
+    m.breakers = b.data;
     lastMetrics = m;
     render(m);
     $("traces").innerHTML = table([
@@ -367,15 +374,19 @@ function render(m) {
   ], m.series.slice().reverse());
   requestsChart($("requests"), pts, m.window);
   spendChart($("spend"), m.by_team);
+  const provRows = m.by_provider.slice();
+  for (const name of Object.keys(m.breakers || {})) if (!provRows.some(r => r.provider === name))
+    provRows.push({ provider: name, served: 0, failed: 0, chaos_skips: 0, error_rate: null, p50_ms: null, p95_ms: null });
   $("providers").innerHTML = table([
     { h: "Provider", v: r => r.provider },
+    { h: "Circuit", v: r => circuitPill((m.breakers || {})[r.provider]), html: true },
     { h: "Served", v: r => fmtInt(r.served), num: true },
     { h: "Failed attempts", v: r => fmtInt(r.failed), num: true },
     { h: "Error rate", v: r => fmtPct(r.error_rate), num: true },
     { h: "Chaos skips", v: r => fmtInt(r.chaos_skips), num: true },
     { h: "Provider p50", v: r => fmtMs(r.p50_ms), num: true },
     { h: "Provider p95", v: r => fmtMs(r.p95_ms), num: true },
-  ], m.by_provider);
+  ], provRows);
 }
 
 async function loadTeams() {

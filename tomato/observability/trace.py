@@ -10,7 +10,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -60,6 +60,8 @@ class TraceContext:
     usage: dict[str, Any] | None = None
     cost_inr: float = 0.0
     metadata: dict[str, Any] = field(default_factory=dict)
+    # work deferred until the response is sent (breaker success records, latency stats)
+    after_response: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
     # timing
     provider_wait: float = 0.0
     first_byte_at: float | None = None
@@ -171,9 +173,16 @@ class TraceContext:
 
 
 async def emit(ctx: TraceContext) -> bool:
-    """Queue the trace. Never raises; gives up after TRACE_EMIT_TIMEOUT_MS."""
+    """Post-response work: run deferred hooks, then queue the trace.
+    Never raises; each step is time-boxed (hooks by their own timeouts, the trace by
+    TRACE_EMIT_TIMEOUT_MS)."""
     global dropped_traces
     ctx.finish()
+    for hook in ctx.after_response:
+        try:
+            await hook()
+        except Exception as e:  # noqa: BLE001
+            log.warning("post-response hook failed (%s): %s", ctx.request_id, type(e).__name__)
     s = get_settings()
     try:
         record = json.dumps(ctx.to_record(), separators=(",", ":"), default=str)

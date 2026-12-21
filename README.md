@@ -27,6 +27,15 @@ curl -N localhost:8000/v1/chat/completions -H "Authorization: Bearer $KEY" \
 
 Or use any OpenAI SDK with `base_url="http://localhost:8000/v1"`.
 
+## Routing and resilience
+
+- `model`: a model id (`groq/openai/gpt-oss-120b`) is tried first; `cheapest` / `fastest` / `quality`
+  (`best`) pick a policy; a route name uses that route; anything else (e.g. `auto`) uses the team policy.
+- `X-Tomato-Route: <name>` forces a route. Routes: `PUT /api/control/routes`
+  `{"name", "policy": "cheapest|fastest|quality|ordered", "models": [...], "team_id"?}`.
+- Responses carry `X-Tomato-Model`, `X-Tomato-Provider`, `X-Tomato-Policy`, `X-Tomato-Fallbacks`.
+- Breakers: `GET /api/control/breakers`, `POST /api/control/breakers/reset` (admin).
+
 ## Observability
 
 - Every chat request emits a trace after its last byte; `X-Tomato-Session: <id>` groups an agent run.

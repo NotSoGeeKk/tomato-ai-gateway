@@ -28,7 +28,7 @@ from typing import Any
 import httpx
 
 from tomato.catalog import ModelSpec
-from tomato.providers.base import Provider, ProviderError
+from tomato.providers.base import Provider, ProviderError, parse_retry_after
 from tomato.resources import http_client
 from tomato.tokens import estimate_prompt_tokens, estimate_tokens
 
@@ -299,7 +299,12 @@ class OpenAICompatProvider(Provider):
         except httpx.HTTPError as e:
             raise self._transport_error(e) from None
         if r.status_code != 200:
-            raise ProviderError.from_status(self.name, r.status_code, error_message(r.text))
+            raise ProviderError.from_status(
+                self.name,
+                r.status_code,
+                error_message(r.text),
+                parse_retry_after(r.headers.get("retry-after")),
+            )
         try:
             raw = r.json()
         except json.JSONDecodeError:
@@ -359,7 +364,12 @@ class OpenAICompatProvider(Provider):
             ) as r:
                 if r.status_code != 200:
                     text = (await r.aread()).decode(errors="replace")
-                    raise ProviderError.from_status(self.name, r.status_code, error_message(text))
+                    raise ProviderError.from_status(
+                        self.name,
+                        r.status_code,
+                        error_message(text),
+                        parse_retry_after(r.headers.get("retry-after")),
+                    )
                 async for line in r.aiter_lines():
                     if not line.startswith("data:"):
                         continue  # blank lines, ": keep-alive" comments, event: lines

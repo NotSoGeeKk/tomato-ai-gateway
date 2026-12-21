@@ -41,6 +41,33 @@ class Settings(BaseSettings):
     trace_stream_maxlen: int = 200_000  # backlog cap if the drain stops running
     trace_emit_timeout_ms: int = 200  # never hold a request longer than this for tracing
 
+    # Resilience: retries, backoff, timeouts
+    retry_attempts_per_provider: int = 2  # 1 retry on 5xx/timeout/connection; 429 moves on
+    retry_backoff_base_ms: int = 150
+    retry_backoff_max_ms: int = 1500
+    attempt_timeout_s: float = 45.0  # non-streaming call, whole response
+    first_token_timeout_s: float = 20.0  # streaming: until the first chunk
+    stream_idle_timeout_s: float = 30.0  # streaming: max gap between chunks
+    request_deadline_s: float = 90.0  # no new attempt starts after this
+
+    # Circuit breaker (per provider, shared via Redis)
+    cb_bucket_s: int = 10
+    cb_window_buckets: int = 3  # rolling window = 30 s
+    cb_min_requests: int = 10
+    cb_failure_rate: float = 0.5
+    cb_consecutive_failures: int = 5
+    cb_cooldown_s: float = 30.0  # first open period; doubles on each failed probe
+    cb_max_cooldown_s: float = 300.0
+    cb_half_open_probes: int = 3  # concurrent trial requests while half-open
+    cb_probes_to_close: int = 2  # successful probes needed to close
+    cb_probe_lease_s: float = 30.0  # a probe that never reports frees its slot after this
+    cb_state_cache_s: float = 2.0  # how stale an instance's view of breaker state may be
+    cb_redis_timeout_ms: int = 150  # breaker never holds a request longer than this
+    chaos_feeds_breaker: bool = True  # chaos failures count like real ones
+
+    # Live latency stats for the "fastest" policy
+    latency_ewma_alpha: float = 0.2
+
     @field_validator("mock_providers", mode="before")
     @classmethod
     def _split_csv(cls, v: object) -> object:

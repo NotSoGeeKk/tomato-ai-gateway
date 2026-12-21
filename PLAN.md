@@ -29,7 +29,10 @@
   chaos, session); XADD after the last byte (200 ms cap, drop+count on failure) -> consumer-group drain
   (idempotent, reclaims crashed drains) -> Postgres; dashboard at `/admin` (p50/p95, error rate, spend by
   team, provider health incl. hidden fallback failures, trace explorer); GitHub Actions cron + drain-on-read
-- [ ] **M2** retries + backoff + deadline, Redis circuit breaker, live "fastest" stats
+- [x] **M2** retries (5xx/timeout/connection: 1 retry, exp backoff + jitter, Retry-After), 429 -> next
+  provider, TTFT/idle/attempt timeouts + request deadline; Redis circuit breaker shared by all instances
+  (cached state, fails open, last-resort bypass); policies cheapest/fastest (live EWMA)/quality + named
+  routes (incl. `ordered`) via `model` or `X-Tomato-Route`; breaker column on dashboard
 - [ ] **M3** RPM limits + token/₹ budgets (reserve -> settle), clear 429s
 - [ ] **M5** PII redaction (phone/email/Aadhaar+Verhoeff/PAN), blocked topics, JSON-schema repair
 - [ ] **M4** semantic cache (pgvector, Gemini embeddings, entity guard, per-team threshold/TTL)
@@ -40,8 +43,13 @@
 
 ## Walkthrough answers (keep updated)
 - **Hot path ends** when `[DONE]` is flushed; usage settle + trace XADD are fire-and-forget after.
-- **Breaker:** per provider in Redis; opens at >=50% errors over 30s with >=10 calls (or 5 consecutive),
-  half-open after 30s with up to 3 probes; chaos-injected failures don't feed it by default.
+- **Breaker:** per provider, state in Redis so every serverless instance agrees; each instance caches it
+  for 2 s (closed = zero Redis calls). Opens at >=50% failures over a 30 s window with >=10 calls, or 5
+  failures in a row. Open = skipped without a call. After 30 s: half-open, up to 3 concurrent probes;
+  2 successes close it, a failed probe reopens with the cooldown doubled (max 5 min). Counts 429/5xx/
+  timeouts/connection/401/404 and chaos failures (chaos simulates a real outage; CHAOS_FEEDS_BREAKER=false
+  to exclude); never 400s. Fails open if Redis is down; if every provider is open we still try them rather
+  than 503 on breaker state alone.
 - **Cache safety:** partitioned by team+model+prompt version+system/tools hash; prior turns must match
   exactly; entity guard (IDs, numbers, dates must match); high threshold; no caching tool calls.
 - **10x traffic:** provider quotas first (fallback can amplify into a retry storm -> breaker + retry budget),
