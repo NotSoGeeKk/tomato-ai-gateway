@@ -11,6 +11,7 @@ os.environ.update(
         "MOCK_LATENCY_MS": "0",
         "MOCK_TOKEN_DELAY_MS": "0",
         "TRACE_STREAM": "tomato:traces:test",
+        "CACHE_EMBEDDING_PROVIDER": "local",  # hermetic embeddings
         "ADMIN_TOKEN": "test-admin-token",
         "WORKER_SECRET": "test-worker-secret",
     }
@@ -109,6 +110,9 @@ async def _fresh_resilience_state(monkeypatch):
     monkeypatch.setattr(s, "retry_backoff_base_ms", 1)
     monkeypatch.setattr(s, "retry_backoff_max_ms", 5)
     monkeypatch.setattr(s, "cb_state_cache_s", 0.0)
+    # The semantic cache is off unless a test opts in (tests/test_cache.py): other tests
+    # repeat prompts on purpose and must reach providers.
+    monkeypatch.setattr(s, "cache_enabled", False)
     await breaker.reset()
     invalidate_routes()
     yield

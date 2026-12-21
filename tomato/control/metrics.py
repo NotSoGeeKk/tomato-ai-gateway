@@ -54,6 +54,8 @@ async def dashboard(window: str, team_id: str | None) -> dict[str, Any]:
                    coalesce(sum(cost_inr), 0) as spend_inr,
                    coalesce(sum(total_tokens), 0) as tokens,
                    count(*) filter (where cache_hit) as cache_hits,
+                   coalesce(sum((metadata->'cache'->>'saved_inr')::numeric)
+                       filter (where cache_hit), 0) as saved_inr,
                    count(*) filter (where fallback_count > 0 and status = 'ok') as fell_back
             from traces where {SCOPE}
             """,
@@ -84,6 +86,7 @@ async def dashboard(window: str, team_id: str | None) -> dict[str, Any]:
                    count(*) filter (where {ERROR}) as errors,
                    coalesce(sum(t.cost_inr), 0) as spend_inr,
                    coalesce(sum(t.total_tokens), 0) as tokens,
+                   count(*) filter (where t.cache_hit) as cache_hits,
                    percentile_cont(0.95) within group (order by t.latency_ms)
                        filter (where t.status = 'ok') as p95
             from traces t left join teams tm on tm.id = t.team_id
@@ -147,6 +150,8 @@ async def dashboard(window: str, team_id: str | None) -> dict[str, Any]:
             "spend_inr": _f(s["spend_inr"], 4),
             "tokens": int(s["tokens"]),
             "cache_hit_rate": rate(s["cache_hits"], requests),
+            "cache_hits": s["cache_hits"],
+            "saved_inr": _f(s["saved_inr"], 4),
             "fallback_rate": rate(s["fell_back"], ok),
         },
         "series": [
@@ -168,6 +173,7 @@ async def dashboard(window: str, team_id: str | None) -> dict[str, Any]:
                 "error_rate": rate(r["errors"], r["requests"]),
                 "spend_inr": _f(r["spend_inr"], 4),
                 "tokens": int(r["tokens"]),
+                "cache_hit_rate": rate(r["cache_hits"], r["requests"]),
                 "p95_ms": _f(r["p95"]),
             }
             for r in by_team

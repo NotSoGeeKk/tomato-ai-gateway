@@ -462,3 +462,21 @@ async def revoke_key(key_id: str = Path_(pattern=UUID)) -> dict:
         raise APIError(404, "Key not found.", "not_found_error")
     await _invalidate_auth(key_id=key_id)
     return {"id": key_id, "revoked": True}
+
+
+# --- semantic cache ----------------------------------------------------------------------
+
+
+@app.get("/api/control/cache", dependencies=admin)
+async def cache_stats() -> dict:
+    from tomato.cache.semantic import stats
+
+    return {"data": await stats()}
+
+
+@app.delete("/api/control/cache", dependencies=admin)
+async def cache_purge(team_id: str | None = Query(None, pattern=UUID)) -> dict:
+    """Drop cached answers (all, or one team's), e.g. after changing a system prompt."""
+    from tomato.cache.semantic import purge
+
+    return {"deleted": await purge(team_id)}

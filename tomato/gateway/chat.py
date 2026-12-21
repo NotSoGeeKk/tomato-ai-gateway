@@ -1,11 +1,12 @@
 """POST /v1/chat/completions: the hot path.
 
 Stages: rate limit (per key) -> validate -> guardrails in (PII redaction, blocked topics,
-schema check) -> resolve policy (route / alias / team default) -> build chain -> budget
-reservation (per team) -> attempt loop (chaos, circuit breaker, retries, backoff, timeouts;
-see resilience.py) -> guardrails out (JSON-schema validation + one repair, PII restored for
-the client) -> respond -> post-response work: settle actual usage against the budget,
-breaker success record, trace (after the last byte). The semantic cache slots in later.
+schema check) -> semantic cache lookup (a hit returns here: no provider, no budget) ->
+resolve policy (route / alias / team default) -> build chain -> budget reservation (per
+team) -> attempt loop (chaos, circuit breaker, retries, backoff, timeouts; see
+resilience.py) -> guardrails out (JSON-schema validation + one repair, PII restored for the
+client) -> respond -> post-response work: cache store, settle actual usage against the
+budget, breaker success record, trace (after the last byte).
 
 Streaming rule: we pull the FIRST chunk from a provider before sending any bytes to the
 client. Until then a failure can fall back to the next provider; after it, a failure
@@ -14,6 +15,8 @@ becomes an SSE error event (the client has already received tokens).
 
 import asyncio
 import json
+import time
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -22,6 +25,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from tomato.cache import semantic as semantic_cache
 from tomato.catalog import ModelSpec
 from tomato.config import get_settings
 from tomato.errors import (
@@ -124,6 +128,23 @@ async def handle_chat(
     stream_out = stream
     if schema_req is not None and stream:
         stream = False  # must see the whole reply to validate it; re-streamed below
+    restore = s.pii_restore_responses and redactor.active
+
+    # Semantic cache (on the redacted request). A hit is answered here.
+    cache_plan = semantic_cache.plan(
+        body,
+        principal,
+        request.headers.get(semantic_cache.CACHE_HEADER),
+        request.headers.get(ROUTE_HEADER),
+    )
+    hit = await semantic_cache.lookup(cache_plan, principal)
+    ctx.provider_wait += cache_plan.info.get("embed_ms", 0) / 1000  # upstream API time
+    ctx.metadata["cache"] = cache_plan.info
+    ctx.response_headers["X-Tomato-Cache"] = cache_plan.info.get("result", cache_plan.reason)
+    if hit is not None:
+        return await _cache_response(
+            ctx, principal, hit, redactor if restore else None, stream_out, include_usage
+        )
 
     models = available_models()
     resolution = await resolve(requested, request.headers.get(ROUTE_HEADER), principal, models)
@@ -194,12 +215,24 @@ async def handle_chat(
         raise all_providers_failed(f"All providers failed. Tried: {tried}") from None
 
     ctx.served_by(model)
-    restore = s.pii_restore_responses and redactor.active
     if not stream:
         ctx.record_usage(result.get("usage"), model)
         if schema_req is not None:
             result = await _enforce_schema(ctx, body, result, model, schema_req)
         ctx.metadata["response_preview"] = _preview(_reply_text(result))  # still redacted
+        first_choice = result["choices"][0]
+        redacted_msg = json.loads(json.dumps(first_choice["message"]))  # before PII restore
+        ctx.after_response.append(
+            lambda: semantic_cache.store(
+                cache_plan,
+                principal,
+                redacted_msg,
+                first_choice.get("finish_reason"),
+                model.id,
+                ctx.usage,
+                ctx.cost_inr,
+            )
+        )
         if restore:
             pii.restore_completion(result, redactor)
         result["model"] = model.id
@@ -218,11 +251,73 @@ async def handle_chat(
     headers = _headers(ctx)
     headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
     restorer = pii.ChunkRestorer(redactor) if restore else None
+
+    def store_streamed(text: str, finish: str | None, tool_calls: bool) -> None:
+        message = {"role": "assistant", "content": text, "tool_calls": tool_calls or None}
+        ctx.after_response.append(
+            lambda: semantic_cache.store(
+                cache_plan, principal, message, finish, model.id, ctx.usage, ctx.cost_inr
+            )
+        )
+
     return StreamingResponse(
-        _relay(ctx, first, upstream, model, include_usage, body, restorer),
+        _relay(ctx, first, upstream, model, include_usage, body, restorer, store_streamed),
         media_type="text/event-stream",
         headers=headers,
     )
+
+
+async def _cache_response(
+    ctx: TraceContext,
+    principal: Principal,
+    hit: semantic_cache.Hit,
+    redactor: pii.Redactor | None,
+    stream_out: bool,
+    include_usage: bool,
+) -> JSONResponse | StreamingResponse:
+    """Serve a cached answer. No provider is called. The team is charged
+    CACHE_HIT_CHARGE_FRACTION of the original cost (and the hit passes the budget check like
+    any request); the provider spend avoided is recorded as saved_inr."""
+    s = get_settings()
+    original_cost = float(hit.usage.get("cost_inr") or 0.0)
+    usage = {
+        k: int(hit.usage.get(k) or 0)
+        for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+    }
+    charge = original_cost * s.cache_hit_charge_fraction
+    if s.cache_hit_charge_fraction <= 0:
+        usage = {k: 0 for k in usage}
+    reservation = await limits.reserve(principal, ctx.request_id, charge, usage["total_tokens"])
+    ctx.after_response.append(lambda: limits.settle(reservation, charge, usage["total_tokens"]))
+
+    message = json.loads(json.dumps(hit.response["message"]))
+    result = {
+        "id": f"chatcmpl-{uuid.uuid4().hex}",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": hit.model,
+        "choices": [{"index": 0, "message": message, "finish_reason": "stop", "logprobs": None}],
+        "usage": dict(usage),
+    }
+    ctx.cache_hit = True
+    ctx.model, ctx.provider = hit.model, "cache"
+    ctx.usage, ctx.cost_inr = dict(usage), charge
+    ctx.metadata["cache"]["saved_inr"] = round(original_cost, 6)
+    ctx.metadata["response_preview"] = _preview(message.get("content"))
+    ctx.after_response.append(lambda: semantic_cache.record_hit(hit.entry_id))
+    if redactor is not None:
+        pii.restore_completion(result, redactor)
+    ctx.mark_first_byte()
+    headers = _headers(ctx)
+    headers["X-Tomato-Cache-Similarity"] = f"{hit.similarity:.4f}"
+    if stream_out:
+        headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+        return StreamingResponse(
+            _completion_as_sse(ctx, result, include_usage),
+            media_type="text/event-stream",
+            headers=headers,
+        )
+    return JSONResponse(result, headers=headers, background=BackgroundTask(emit, ctx))
 
 
 async def _enforce_schema(
@@ -363,12 +458,16 @@ async def _relay(
     include_usage: bool,
     body: dict[str, Any],
     restorer: pii.ChunkRestorer | None = None,
+    on_complete=None,
 ) -> AsyncIterator[bytes]:
     """Forward provider chunks as SSE. A gap longer than STREAM_IDLE_TIMEOUT_S ends the
     stream with an error event. The trace is emitted after [DONE] has been sent, i.e.
     after the hot path ends; on client disconnect it is emitted anyway (shielded)."""
     idle = get_settings().stream_idle_timeout_s
     streamed: list[str] = []  # for a usage estimate if the stream ends before usage arrives
+    content: list[str] = []  # redacted reply text, for the cache
+    finish: str | None = None
+    saw_tool_calls = False
     try:
         try:
             chunk: dict[str, Any] | None = first
@@ -383,7 +482,10 @@ async def _relay(
                     for ch in chunk.get("choices") or ():
                         delta = ch.get("delta") or {}
                         streamed.append(delta.get("content") or "")
+                        content.append(delta.get("content") or "")
+                        finish = ch.get("finish_reason") or finish
                         for tc in delta.get("tool_calls") or ():
+                            saw_tool_calls = True
                             streamed.append((tc.get("function") or {}).get("arguments") or "")
                     if restorer is not None:  # client gets real values back; we keep redacted
                         chunk = restorer.process(chunk)
@@ -415,6 +517,8 @@ async def _relay(
             if aclose is not None:
                 await aclose()
         yield _sse("[DONE]")
+        if on_complete is not None and ctx.status == "ok":
+            on_complete("".join(content), finish, saw_tool_calls)
     except (GeneratorExit, asyncio.CancelledError):
         ctx.metadata["client_disconnected"] = True
         raise

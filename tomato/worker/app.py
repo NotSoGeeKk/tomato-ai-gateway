@@ -39,3 +39,12 @@ async def drain_traces(max_seconds: float = 20.0) -> dict:
 @app.get("/internal/traces/stats", dependencies=[Depends(require_worker_secret)])
 async def trace_stats() -> dict:
     return await queue_stats()
+
+
+@app.api_route(
+    "/internal/cache/sweep", methods=["GET", "POST"], dependencies=[Depends(require_worker_secret)]
+)
+async def sweep_cache() -> dict:
+    from tomato.cache.semantic import sweep_expired
+
+    return {"deleted": await sweep_expired()}

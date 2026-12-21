@@ -175,7 +175,7 @@ function renderKpis(s) {
     ["p95 latency", fmtMs(s.p95_ms), "successful requests"],
     ["Gateway overhead p95", fmtMs(s.overhead_p95_ms), `p50 ${fmtMs(s.overhead_p50_ms)} · provider time excluded`],
     ["Spend", fmtInr(s.spend_inr), `${fmtInt(s.tokens)} tokens`],
-    ["Cache hit rate", fmtPct(s.cache_hit_rate), "semantic cache"],
+    ["Cache hit rate", fmtPct(s.cache_hit_rate), `${fmtInt(s.cache_hits)} hits · ${fmtInr(s.saved_inr)} provider spend saved`],
     ["Fallback rate", fmtPct(s.fallback_rate), "served by a backup provider"],
   ];
   $("kpis").innerHTML = items.map(([l, v, sub]) =>
@@ -303,7 +303,7 @@ function spendChart(el, teams) {
     svgEl("text", { x: m.l + w + 6, y: yy + 13, "font-size": 12, fill: "var(--text-primary)" }, svg).textContent = fmtInr(r.spend_inr);
     const hit = svgEl("rect", { x: 0, y: yy, width: W, height: rowH, fill: "transparent" }, svg);
     hit.addEventListener("mousemove", ev => { const b = svg.getBoundingClientRect();
-      tip.innerHTML = `<b>${esc(r.team_name)}</b><div>Spend ${esc(fmtInr(r.spend_inr))}</div><div>${fmtInt(r.requests)} requests · ${fmtInt(r.tokens)} tokens</div><div>Error rate ${fmtPct(r.error_rate)} · p95 ${fmtMs(r.p95_ms)}</div>`;
+      tip.innerHTML = `<b>${esc(r.team_name)}</b><div>Spend ${esc(fmtInr(r.spend_inr))}</div><div>${fmtInt(r.requests)} requests · ${fmtInt(r.tokens)} tokens</div><div>Error rate ${fmtPct(r.error_rate)} · p95 ${fmtMs(r.p95_ms)}</div><div>Cache hit rate ${fmtPct(r.cache_hit_rate)}</div>`;
       placeTip(el, tip, ev.clientX - b.left, ev.clientY - b.top); });
     hit.addEventListener("mouseleave", () => tip.style.display = "none");
   });

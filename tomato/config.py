@@ -90,6 +90,20 @@ class Settings(BaseSettings):
     guardrail_classifier_timeout_s: float = 2.5
     json_repair_enabled: bool = True
 
+    # Semantic cache
+    cache_enabled: bool = True  # global switch; teams also have cache_enabled
+    cache_embedding_provider: str = "gemini"  # "gemini" | "local" (offline hashing, dev/tests)
+    cache_embedding_model: str = "gemini-embedding-001"
+    cache_embedding_dim: int = 768  # must match migrations/004 vector(768)
+    cache_embedding_timeout_s: float = 1.5  # slower than this -> treated as a miss
+    cache_max_temperature: float = 0.5  # requests sampling hotter than this aren't cached
+    cache_candidates: int = 5  # nearest entries checked against the entity guard
+    cache_max_prompt_chars: int = 8000
+    # Teams are charged this fraction of the original answer's cost for a cache hit (1.0 =
+    # budgets behave the same with or without the cache; the provider saving is reported
+    # separately as "saved by cache"). 0 makes hits free for teams.
+    cache_hit_charge_fraction: float = 1.0
+
     @field_validator(
         "mock_providers", "openrouter_ignore_hosts", "guardrail_classifier_models", mode="before"
     )

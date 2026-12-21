@@ -2,7 +2,7 @@
 # If you use this, set DATABASE_URL=postgresql://tomato:tomato@localhost:5433/tomato
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg18
     environment:
       POSTGRES_USER: tomato
       POSTGRES_PASSWORD: tomato

@@ -5,7 +5,7 @@ guardrails, a prompt registry, evals and tracing. See [PLAN.md](PLAN.md) for arc
 
 ## Local development
 
-Needs `uv`, Postgres 16 binaries (Homebrew `postgresql@16`) and a local Redis.
+Needs `uv`, Homebrew `postgresql@18` + `pgvector`, and a local Redis.
 
 ```bash
 cp .env.example .env          # then fill in provider keys
@@ -56,6 +56,17 @@ Or use any OpenAI SDK with `base_url="http://localhost:8000/v1"`.
   Blocked requests get `400` `content_policy_violation` and never reach a provider.
 - **Structured output**: with `response_format` `json_schema` / `json_object` the reply is validated; one
   automatic repair call on failure; `502` `json_schema_validation_failed` if still invalid.
+
+## Semantic cache
+
+- Per team, on by default (`cache_enabled`, `cache_threshold` 0.95, `cache_ttl_seconds` 3600 via
+  `PATCH /api/control/teams/{id}`). Exact repeats are served from Redis; rephrasings via pgvector similarity.
+- Responses carry `X-Tomato-Cache` (`hit_exact`, `hit_semantic`, `miss_*`, `skip_header`, ...) and, on hits,
+  `X-Tomato-Cache-Similarity`. Request header `X-Tomato-Cache: skip | refresh`.
+- Hits are charged to the team at the original cost (`CACHE_HIT_CHARGE_FRACTION`, default 1.0) so budgets
+  behave the same with or without the cache; the provider spend avoided shows as "saved" on the dashboard.
+- Admin: `GET /api/control/cache` (entries/hits per team), `DELETE /api/control/cache?team_id=` (purge).
+- Local dev: Postgres 18 + pgvector (`./scripts/dev_db.sh start`); tests use an offline embedder.
 
 ## Observability
 

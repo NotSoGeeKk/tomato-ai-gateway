@@ -42,7 +42,12 @@
   placeholder note so models use them (live: 4/4 models repeat + pass to tools). Blocked topics: stem keywords
   then gpt-oss-20b classifier (~450 ms, only for teams with topics; fails open). JSON schema: validate, strip
   fences, one repair with exact errors, 502 if still invalid; streamed schema requests validated first
-- [ ] **M4** semantic cache (pgvector, Gemini embeddings, entity guard, per-team threshold/TTL)
+- [x] **M4** semantic cache: exact layer (Redis, ~3 ms) + semantic layer (pgvector, gemini-embedding-001 @768,
+  exact cosine within team+scope); scope = model/route + full history + tools + format + sampling; entity
+  guard (numbers/ids/placeholders/names/negation); only clean text answers stored; per-team threshold (0.95)
+  /TTL/enable; embed only when the scope has entries; hits charged through budgets (saved spend reported);
+  redacted storage; skip/refresh header; purge + sweep. Live: paraphrases 0.994/0.970 hit, 'refund policy'
+  0.916 / 'order 4522' 0.928 / negation 0.855 miss
 - [ ] **M6** prompt registry (versions + labels, promote = move label), eval datasets + runner
 - [ ] **M8** refund agent on mock orders DB through the gateway
 - [ ] **G1** admin UI (Jinja + HTMX), **G2** load test (50 streams vs mock), deploy, README
@@ -57,7 +62,11 @@
   timeouts/connection/401/404 and chaos failures (chaos simulates a real outage; CHAOS_FEEDS_BREAKER=false
   to exclude); never 400s. Fails open if Redis is down; if every provider is open we still try them rather
   than 503 on breaker state alone.
-- **Cache safety:** partitioned by team+model+prompt version+system/tools hash; prior turns must match
-  exactly; entity guard (IDs, numbers, dates must match); high threshold; no caching tool calls.
+- **Cache safety:** answers are reused only within one team and an identical context (model/route, every
+  earlier message incl. tool results, tools, output format, sampling); only the last user message is compared
+  by meaning, at >=0.95 cosine (live: paraphrase 0.97-0.99, different question 0.916); then numbers, ids,
+  PII placeholders, names and negation must match exactly ("order 4521" vs "4522" = 0.928 similar). Never
+  cached: tool calls, truncated/failed/schema-invalid replies, temperature > 0.5. Stored redacted, so an
+  answer computed for [PHONE_1] is valid for any phone. Any cache error is a miss.
 - **10x traffic:** provider quotas first (fallback can amplify into a retry storm -> breaker + retry budget),
-  then embedding calls on the cache path, then hot Redis keys, then trace drain lag.
+  then embedding calls on the cache path (~450 ms each, only for scopes with entries; Gemini free-tier RPM), then hot Redis keys, then trace drain lag.
