@@ -36,6 +36,17 @@ Or use any OpenAI SDK with `base_url="http://localhost:8000/v1"`.
 - Responses carry `X-Tomato-Model`, `X-Tomato-Provider`, `X-Tomato-Policy`, `X-Tomato-Fallbacks`.
 - Breakers: `GET /api/control/breakers`, `POST /api/control/breakers/reset` (admin).
 
+## Rate limits and budgets
+
+- Per key: `rpm` requests in any 60 s window. Over it: `429` `rate_limit_error` / `rate_limit_exceeded`
+  with `Retry-After`; every response carries `x-ratelimit-limit/remaining/reset-requests`.
+- Per team: `budget_inr` and/or `token_budget` per `day` | `month` | `total` (IST). Exhausted: `429`
+  `insufficient_quota` / `budget_exceeded` (or `token_budget_exceeded`) with spend, limit and reset time.
+- Spend uses provider-reported token counts (and OpenRouter's reported cost when present).
+- Admin: `POST /api/control/teams`, `PATCH /api/control/teams/{id}`, `GET /api/control/teams/{id}/usage`,
+  `POST /api/control/teams/{id}/keys`, `PATCH /api/control/keys/{id}` (rpm), `POST /api/control/keys/{id}/revoke`.
+  Changes reach every gateway instance within `AUTH_CACHE_TTL_S` (30 s).
+
 ## Observability
 
 - Every chat request emits a trace after its last byte; `X-Tomato-Session: <id>` groups an agent run.

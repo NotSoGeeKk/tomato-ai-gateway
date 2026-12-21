@@ -74,6 +74,7 @@ class Quirks:
     gemini_signatures: bool = False  # keep/inject extra_content.google.thought_signature
     map_developer_role: bool = True  # "developer" -> "system"
     extra_headers: dict[str, str] = field(default_factory=dict)
+    extra_body: dict[str, Any] = field(default_factory=dict)  # provider-specific fields
 
 
 def error_message(text: str) -> str:
@@ -268,6 +269,7 @@ class OpenAICompatProvider(Provider):
                 if k in FORWARDED_PARAMS and k not in self.quirks.drop_params and v is not None
             }
         )
+        payload.update(self.quirks.extra_body)
         payload["model"] = model.upstream
         payload["messages"] = [self._clean_message(m) for m in body["messages"]]
         if stream:

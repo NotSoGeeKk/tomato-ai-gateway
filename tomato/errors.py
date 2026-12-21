@@ -49,6 +49,24 @@ def all_providers_failed(message: str) -> APIError:
     return APIError(503, message, "api_error", "all_providers_failed")
 
 
+def rate_limited(message: str, retry_after_s: float, headers: dict[str, str]) -> APIError:
+    """Per-key RPM exceeded: retrying after Retry-After will work."""
+    return APIError(
+        429,
+        message,
+        "rate_limit_error",
+        "rate_limit_exceeded",
+        headers={"Retry-After": str(max(1, round(retry_after_s + 0.499))), **headers},
+    )
+
+
+def budget_exceeded(message: str, code: str, retry_after_s: float | None) -> APIError:
+    """Team budget used up. Type mirrors OpenAI's 'insufficient_quota': retrying won't help
+    until the period resets (Retry-After says when; absent for lifetime budgets)."""
+    headers = {"Retry-After": str(int(retry_after_s) + 1)} if retry_after_s is not None else {}
+    return APIError(429, message, "insufficient_quota", code, headers=headers)
+
+
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(APIError)
     async def _api_error(_: Request, exc: APIError) -> JSONResponse:

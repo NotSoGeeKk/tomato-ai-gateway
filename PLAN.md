@@ -33,7 +33,10 @@
   provider, TTFT/idle/attempt timeouts + request deadline; Redis circuit breaker shared by all instances
   (cached state, fails open, last-resort bypass); policies cheapest/fastest (live EWMA)/quality + named
   routes (incl. `ordered`) via `model` or `X-Tomato-Route`; breaker column on dashboard
-- [ ] **M3** RPM limits + token/₹ budgets (reserve -> settle), clear 429s
+- [x] **M3** per-key RPM (exact sliding window, OpenAI-style 429 + x-ratelimit-* headers); per-team ₹ and
+  token budgets per day/month/total in IST (integer micro-₹; reserve-then-settle so bursts can't overspend;
+  counters rebuilt from the trace ledger; fail open); team/key/usage admin API; live check: budget tokens ==
+  provider-reported tokens (432/432), spend == ledger. OpenRouter host CoreWeave excluded (tool calls as text)
 - [ ] **M5** PII redaction (phone/email/Aadhaar+Verhoeff/PAN), blocked topics, JSON-schema repair
 - [ ] **M4** semantic cache (pgvector, Gemini embeddings, entity guard, per-team threshold/TTL)
 - [ ] **M6** prompt registry (versions + labels, promote = move label), eval datasets + runner

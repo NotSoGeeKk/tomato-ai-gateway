@@ -60,6 +60,8 @@ class TraceContext:
     usage: dict[str, Any] | None = None
     cost_inr: float = 0.0
     metadata: dict[str, Any] = field(default_factory=dict)
+    # extra headers for the response (rate-limit info)
+    response_headers: dict[str, str] = field(default_factory=dict)
     # work deferred until the response is sent (breaker success records, latency stats)
     after_response: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
     # timing

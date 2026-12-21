@@ -7,6 +7,7 @@ from typing import Literal
 from urllib.parse import parse_qs
 
 from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Path as Path_
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
@@ -237,3 +238,227 @@ async def delete_route(route_id: str) -> dict:
     if deleted is None:
         raise APIError(404, "Route not found.", "not_found_error")
     return {"ok": True}
+
+
+# --- teams, keys, budgets and usage ------------------------------------------------------
+
+
+async def _invalidate_auth(team_id: str | None = None, key_id: str | None = None) -> None:
+    """Drop cached auth entries in Redis so the gateway sees changes on its next lookup
+    (each gateway instance may still hold its in-process copy for AUTH_CACHE_TTL_S)."""
+    from tomato.gateway.auth import redis_auth_key
+    from tomato.resources import redis_client
+
+    pool = await pg_pool.get()
+    rows = await pool.fetch(
+        "select key_hash from api_keys where ($1::uuid is null or team_id = $1::uuid)"
+        " and ($2::uuid is null or id = $2::uuid)",
+        team_id,
+        key_id,
+    )
+    if rows:
+        redis = await redis_client.get()
+        await redis.delete(*[redis_auth_key(r["key_hash"]) for r in rows])
+
+
+async def _team_row(team_id: str):
+    pool = await pg_pool.get()
+    row = await pool.fetchrow("select * from teams where id = $1::uuid", team_id)
+    if row is None:
+        raise APIError(404, "Team not found.", "not_found_error")
+    return row
+
+
+def _team_out(r) -> dict:
+    return {
+        "id": str(r["id"]),
+        "name": r["name"],
+        "routing_policy": r["routing_policy"],
+        "budget_inr": float(r["budget_inr"]) if r["budget_inr"] is not None else None,
+        "token_budget": r["token_budget"],
+        "budget_period": r["budget_period"],
+        "blocked_topics": list(r["blocked_topics"]),
+        "cache_enabled": r["cache_enabled"],
+        "cache_threshold": r["cache_threshold"],
+        "cache_ttl_seconds": r["cache_ttl_seconds"],
+        "created_at": r["created_at"].isoformat(),
+    }
+
+
+UUID = "^[0-9a-fA-F-]{36}$"
+
+
+class TeamCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    routing_policy: Literal["cheapest", "fastest", "quality"] = "cheapest"
+    budget_inr: float | None = Field(default=None, ge=0)
+    token_budget: int | None = Field(default=None, ge=0)
+    budget_period: Literal["day", "month", "total"] = "month"
+    blocked_topics: list[str] = []
+    rpm: int = Field(default=60, gt=0)
+
+
+class TeamPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    routing_policy: Literal["cheapest", "fastest", "quality"] | None = None
+    budget_inr: float | None = Field(default=None, ge=0)
+    token_budget: int | None = Field(default=None, ge=0)
+    budget_period: Literal["day", "month", "total"] | None = None
+    blocked_topics: list[str] | None = None
+    cache_enabled: bool | None = None
+    cache_threshold: float | None = Field(default=None, gt=0, le=1)
+    cache_ttl_seconds: int | None = Field(default=None, gt=0)
+
+
+@app.post("/api/control/teams", dependencies=admin)
+async def create_team(body: TeamCreate) -> dict:
+    from tomato.teams import create_team_with_key
+
+    pool = await pg_pool.get()
+    if await pool.fetchval("select 1 from teams where name = $1", body.name):
+        raise APIError(409, "A team with that name exists.", "invalid_request_error", "conflict")
+    created = await create_team_with_key(
+        name=body.name,
+        rpm=body.rpm,
+        budget_inr=body.budget_inr,
+        token_budget=body.token_budget,
+        blocked_topics=body.blocked_topics,
+        routing_policy=body.routing_policy,
+    )
+    if body.budget_period != "month":
+        await pool.execute(
+            "update teams set budget_period = $2 where id = $1::uuid",
+            created.team_id,
+            body.budget_period,
+        )
+    team = _team_out(await _team_row(created.team_id))
+    return {"team": team, "api_key": created.api_key}  # the key is shown once
+
+
+@app.patch("/api/control/teams/{team_id}", dependencies=admin)
+async def patch_team(team_id: str = Path_(pattern=UUID), body: TeamPatch = ...) -> dict:
+    changes = body.model_dump(exclude_unset=True)  # explicit null clears a budget
+    if changes.get("name") is None:
+        changes.pop("name", None)
+    for k in (
+        "routing_policy",
+        "budget_period",
+        "blocked_topics",
+        "cache_enabled",
+        "cache_threshold",
+        "cache_ttl_seconds",
+    ):
+        if k in changes and changes[k] is None:
+            raise APIError(
+                400, f"'{k}' cannot be null.", "invalid_request_error", "invalid_request", k
+            )
+    await _team_row(team_id)
+    if changes:
+        cols = list(changes)
+        sets = ", ".join(f"{c} = ${i + 2}" for i, c in enumerate(cols))
+        pool = await pg_pool.get()
+        await pool.execute(
+            f"update teams set {sets}, updated_at = now() where id = $1::uuid",
+            team_id,
+            *[changes[c] for c in cols],
+        )
+        await _invalidate_auth(team_id=team_id)
+    return _team_out(await _team_row(team_id))
+
+
+@app.get("/api/control/teams/{team_id}/usage", dependencies=admin)
+async def team_usage(team_id: str = Path_(pattern=UUID)) -> dict:
+    from tomato.gateway import limits
+
+    r = await _team_row(team_id)
+    return await limits.usage(
+        {
+            "team_id": team_id,
+            "budget_period": r["budget_period"],
+            "budget_inr": float(r["budget_inr"]) if r["budget_inr"] is not None else None,
+            "token_budget": r["token_budget"],
+        }
+    )
+
+
+@app.get("/api/control/teams/{team_id}/keys", dependencies=admin)
+async def list_keys(team_id: str = Path_(pattern=UUID)) -> dict:
+    pool = await pg_pool.get()
+    rows = await pool.fetch(
+        "select id, name, key_prefix, rpm, created_at, revoked_at from api_keys"
+        " where team_id = $1::uuid order by created_at",
+        team_id,
+    )
+    return {
+        "data": [
+            {
+                "id": str(r["id"]),
+                "name": r["name"],
+                "prefix": r["key_prefix"],
+                "rpm": r["rpm"],
+                "created_at": r["created_at"].isoformat(),
+                "revoked_at": r["revoked_at"].isoformat() if r["revoked_at"] else None,
+            }
+            for r in rows
+        ]
+    }
+
+
+class KeyCreate(BaseModel):
+    name: str = Field(default="default", min_length=1, max_length=80)
+    rpm: int = Field(default=60, gt=0)
+
+
+@app.post("/api/control/teams/{team_id}/keys", dependencies=admin)
+async def create_key(team_id: str = Path_(pattern=UUID), body: KeyCreate | None = None) -> dict:
+    from tomato.keys import display_prefix, generate_key, hash_key
+
+    body = body or KeyCreate()
+
+    await _team_row(team_id)
+    key = generate_key()
+    pool = await pg_pool.get()
+    key_id = await pool.fetchval(
+        "insert into api_keys (team_id, name, key_prefix, key_hash, rpm)"
+        " values ($1::uuid, $2, $3, $4, $5) returning id",
+        team_id,
+        body.name,
+        display_prefix(key),
+        hash_key(key),
+        body.rpm,
+    )
+    return {"id": str(key_id), "api_key": key, "rpm": body.rpm}  # the key is shown once
+
+
+class KeyPatch(BaseModel):
+    rpm: int = Field(gt=0)
+
+
+@app.patch("/api/control/keys/{key_id}", dependencies=admin)
+async def patch_key(key_id: str = Path_(pattern=UUID), body: KeyPatch = ...) -> dict:
+    pool = await pg_pool.get()
+    if (
+        await pool.fetchval(
+            "update api_keys set rpm = $2 where id = $1::uuid returning id", key_id, body.rpm
+        )
+        is None
+    ):
+        raise APIError(404, "Key not found.", "not_found_error")
+    await _invalidate_auth(key_id=key_id)
+    return {"id": key_id, "rpm": body.rpm}
+
+
+@app.post("/api/control/keys/{key_id}/revoke", dependencies=admin)
+async def revoke_key(key_id: str = Path_(pattern=UUID)) -> dict:
+    pool = await pg_pool.get()
+    if (
+        await pool.fetchval(
+            "update api_keys set revoked_at = coalesce(revoked_at, now())"
+            " where id = $1::uuid returning id",
+            key_id,
+        )
+        is None
+    ):
+        raise APIError(404, "Key not found.", "not_found_error")
+    await _invalidate_auth(key_id=key_id)
+    return {"id": key_id, "revoked": True}

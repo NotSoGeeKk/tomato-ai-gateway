@@ -305,3 +305,25 @@ async def test_non_stream_tool_calls_fix_finish_reason():
     assert out["choices"][0]["finish_reason"] == "tool_calls"
     assert out["choices"][0]["message"]["tool_calls"][0]["type"] == "function"
     assert out["usage"]["estimated"] is True
+
+
+async def test_extra_body_is_sent():
+    captured: list = []
+    ok = {"choices": [{"message": {"content": "x"}, "finish_reason": "stop"}], "usage": USAGE}
+    quirks = Quirks(extra_body={"provider": {"ignore": ["BadHost"]}})
+    p = provider(lambda r: httpx.Response(200, json=ok), quirks, captured)
+    await p.complete(BODY, MODEL)
+    assert captured[0]["provider"] == {"ignore": ["BadHost"]}
+
+
+def test_openrouter_registered_with_host_exclusions(monkeypatch):
+    from tomato.config import get_settings
+    from tomato.providers import registry
+
+    monkeypatch.setattr(get_settings(), "openrouter_api_key", "k")
+    registry.cache_clear()
+    try:
+        assert registry()["openrouter"].quirks.extra_body == {"provider": {"ignore": ["CoreWeave"]}}
+    finally:
+        monkeypatch.undo()
+        registry.cache_clear()

@@ -55,7 +55,7 @@ async def chat_completions(request: Request, principal: Principal = Depends(auth
 
 
 def _traced_error(ctx: TraceContext, err: APIError) -> JSONResponse:
-    headers = {**err.headers, "X-Request-Id": ctx.request_id}
+    headers = {**ctx.response_headers, **err.headers, "X-Request-Id": ctx.request_id}
     return JSONResponse(
         err.body(), status_code=err.status, headers=headers, background=BackgroundTask(emit, ctx)
     )

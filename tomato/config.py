@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     openrouter_api_key: str | None = None
     gemini_api_key: str | None = None
 
+    # OpenRouter upstream hosts to exclude. CoreWeave (checked live 2026-12-21) returns tool
+    # calls for llama-3.3-70b as plain text in `content` instead of `tool_calls`.
+    openrouter_ignore_hosts: Annotated[list[str], NoDecode] = ["CoreWeave"]
+
     # Mock providers (names). Empty in production so routing never lands on a mock.
     mock_providers: Annotated[list[str], NoDecode] = []
     mock_latency_ms: int = 50
@@ -68,7 +72,14 @@ class Settings(BaseSettings):
     # Live latency stats for the "fastest" policy
     latency_ewma_alpha: float = 0.2
 
-    @field_validator("mock_providers", mode="before")
+    # Rate limits and budgets
+    rate_limit_window_s: float = 60.0  # sliding window for per-key RPM
+    budget_timezone: str = "Asia/Kolkata"  # day/month budget periods reset at IST midnight
+    budget_completion_reserve_tokens: int = 512  # reserved when the request sets no max_tokens
+    budget_reservation_ttl_s: float = 600.0  # an unsettled reservation stops counting after this
+    limits_redis_timeout_ms: int = 150  # limits fail open if Redis is slower than this
+
+    @field_validator("mock_providers", "openrouter_ignore_hosts", mode="before")
     @classmethod
     def _split_csv(cls, v: object) -> object:
         if isinstance(v, str):

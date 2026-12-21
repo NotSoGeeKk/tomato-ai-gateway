@@ -1,5 +1,6 @@
 """Provider registry: which providers are enabled in this deployment."""
 
+from dataclasses import replace
 from functools import lru_cache
 
 from tomato.catalog import REAL_MODELS, ModelSpec
@@ -34,6 +35,10 @@ def registry() -> dict[str, Provider]:
     providers: dict[str, Provider] = {}
     for name, (base_url, key_attr, quirks) in REAL_PROVIDERS.items():
         key = getattr(s, key_attr)
+        if name == "openrouter" and s.openrouter_ignore_hosts:
+            quirks = replace(
+                quirks, extra_body={"provider": {"ignore": list(s.openrouter_ignore_hosts)}}
+            )
         if key:
             models = tuple(m for m in REAL_MODELS if m.provider == name)
             providers[name] = OpenAICompatProvider(name, base_url, key, models, quirks)

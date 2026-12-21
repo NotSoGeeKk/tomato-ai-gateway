@@ -1,9 +1,10 @@
 """POST /v1/chat/completions: the hot path.
 
-Stages: validate -> resolve policy (route / alias / team default) -> build chain ->
-attempt loop (chaos, circuit breaker, retries, backoff, timeouts; see resilience.py) ->
-respond -> post-response work: breaker success record + trace (after the last byte).
-Rate limits, budgets, guardrails and cache slot into this file in later milestones.
+Stages: rate limit (per key) -> validate -> resolve policy (route / alias / team default)
+-> build chain -> budget reservation (per team) -> attempt loop (chaos, circuit breaker,
+retries, backoff, timeouts; see resilience.py) -> respond -> post-response work: settle
+actual usage against the budget, breaker success record, trace (after the last byte).
+Guardrails and cache slot into this file in later milestones.
 
 Streaming rule: we pull the FIRST chunk from a provider before sending any bytes to the
 client. Until then a failure can fall back to the next provider; after it, a failure
@@ -23,13 +24,15 @@ from starlette.background import BackgroundTask
 from tomato.catalog import ModelSpec
 from tomato.config import get_settings
 from tomato.errors import all_providers_failed, invalid_request
-from tomato.gateway import breaker
+from tomato.gateway import breaker, limits
 from tomato.gateway.auth import Principal
 from tomato.gateway.resilience import AllProvidersFailed, run_chain
 from tomato.gateway.router import build_chain
 from tomato.gateway.routes import ROUTE_HEADER, resolve
 from tomato.observability.trace import TraceContext, emit
 from tomato.providers import ProviderError, available_models, registry
+from tomato.providers.openai_compat import estimated_usage
+from tomato.tokens import estimate_prompt_tokens
 
 CHAOS_HEADER = "x-tomato-chaos"
 
@@ -80,6 +83,9 @@ async def handle_chat(
     request: Request, principal: Principal, ctx: TraceContext
 ) -> JSONResponse | StreamingResponse:
     """Serve one chat completion. Raises APIError; the caller turns it into a traced error."""
+    rate = await limits.check_rate(principal, ctx.request_id)  # 429 if over the key's RPM
+    if rate is not None:
+        ctx.response_headers.update(rate.headers())
     try:
         raw = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -111,6 +117,25 @@ async def handle_chat(
     )
     if not chain:
         raise all_providers_failed("No providers are configured for this request.")
+
+    # Budget: reserve an estimate now (429 if the team is out), settle actual usage after.
+    prompt_est = estimate_prompt_tokens(body)
+    completion_est = int(
+        body.get("max_completion_tokens")
+        or body.get("max_tokens")
+        or s.budget_completion_reserve_tokens
+    )
+    reservation = await limits.reserve(
+        principal,
+        ctx.request_id,
+        chain[0].cost_inr(prompt_est, completion_est),
+        prompt_est + completion_est,
+    )
+    ctx.after_response.append(
+        lambda: limits.settle(
+            reservation, ctx.cost_inr, int((ctx.usage or {}).get("total_tokens") or 0)
+        )
+    )
     providers = registry()
 
     async def complete(model: ModelSpec) -> dict[str, Any]:
@@ -155,7 +180,7 @@ async def handle_chat(
     headers = _headers(ctx)
     headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
     return StreamingResponse(
-        _relay(ctx, first, upstream, model, include_usage),
+        _relay(ctx, first, upstream, model, include_usage, body),
         media_type="text/event-stream",
         headers=headers,
     )
@@ -167,11 +192,13 @@ async def _relay(
     upstream: AsyncIterator[dict[str, Any]],
     model: ModelSpec,
     include_usage: bool,
+    body: dict[str, Any],
 ) -> AsyncIterator[bytes]:
     """Forward provider chunks as SSE. A gap longer than STREAM_IDLE_TIMEOUT_S ends the
     stream with an error event. The trace is emitted after [DONE] has been sent, i.e.
     after the hot path ends; on client disconnect it is emitted anyway (shielded)."""
     idle = get_settings().stream_idle_timeout_s
+    streamed: list[str] = []  # for a usage estimate if the stream ends before usage arrives
     try:
         try:
             chunk: dict[str, Any] | None = first
@@ -183,6 +210,11 @@ async def _relay(
                         yield _sse({**chunk, "usage": public_usage(chunk["usage"])})
                 else:
                     ctx.mark_first_byte()
+                    for ch in chunk.get("choices") or ():
+                        delta = ch.get("delta") or {}
+                        streamed.append(delta.get("content") or "")
+                        for tc in delta.get("tool_calls") or ():
+                            streamed.append((tc.get("function") or {}).get("arguments") or "")
                     yield _sse(chunk)
                 with ctx.provider_timer():
                     try:
@@ -215,6 +247,10 @@ async def _relay(
         ctx.metadata["client_disconnected"] = True
         raise
     finally:
+        if ctx.usage is None:
+            # Client disconnected or the stream broke before the provider sent usage: the
+            # provider still bills what it generated, so account an estimate.
+            ctx.record_usage(estimated_usage(body, "".join(streamed)), model)
         with anyio.CancelScope(shield=True):
             await emit(ctx)
 
@@ -237,6 +273,7 @@ def public_usage(usage: dict[str, Any] | None) -> dict[str, Any] | None:
 
 def _headers(ctx: TraceContext) -> dict[str, str]:
     return {
+        **ctx.response_headers,
         "X-Request-Id": ctx.request_id,
         "X-Tomato-Model": ctx.model or "",
         "X-Tomato-Provider": ctx.provider or "",
