@@ -1,4 +1,4 @@
-# Moves queued traces (Redis Stream) into Postgres. Vercel Hobby has no always-on
+# Moves queued traces (Redis Stream) into Postgres, sweeps the cache, advances eval runs. Vercel Hobby has no always-on
 # workers, so this cron is the trace pipeline's heartbeat. The dashboard also drains
 # before every read, so it is never staler than one refresh.
 #
@@ -36,3 +36,7 @@ jobs:
           curl --fail-with-body -sS -X POST \
             -H "Authorization: Bearer $WORKER_SECRET" \
             "$TOMATO_URL/internal/cache/sweep"
+          echo
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer $WORKER_SECRET" \
+            "$TOMATO_URL/internal/evals/tick?max_seconds=50"

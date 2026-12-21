@@ -68,6 +68,18 @@ Or use any OpenAI SDK with `base_url="http://localhost:8000/v1"`.
 - Admin: `GET /api/control/cache` (entries/hits per team), `DELETE /api/control/cache?team_id=` (purge).
 - Local dev: Postgres 18 + pgvector (`./scripts/dev_db.sh start`); tests use an offline embedder.
 
+## Prompt registry and evals
+
+- Use a prompt: `{"prompt": {"id": "refund-decider", "variables": {...}}, "model": "auto"}` (optionally
+  `"version": 2` or `"label": "staging"`, plus extra `messages`). Responses carry `X-Tomato-Prompt: name@vN`.
+- Manage: `POST /api/control/prompts`, `POST /api/control/prompts/{id}/versions` (immutable),
+  `POST /api/control/prompts/{id}/labels` `{"label": "production", "version": 2}` = promote / roll back,
+  live everywhere within 5 s, no deploy.
+- Evals: `POST /api/control/datasets` (cases + scorer), `POST /api/control/evals/runs`
+  `{"dataset_id", "prompt_id", "versions": [1, 2], "models": [...]}`; results at
+  `GET /api/control/evals/runs/{id}` (accuracy, pass rate, p50/p95, ₹) and in the UI at `/admin/prompts`.
+  Runs advance via `/internal/evals/tick` (cron), while being viewed, or `scripts/run_evals.py` locally.
+
 ## Observability
 
 - Every chat request emits a trace after its last byte; `X-Tomato-Session: <id>` groups an agent run.

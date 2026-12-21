@@ -1,6 +1,7 @@
 """Control plane + admin UI service: dashboard and traces now; teams, keys, budgets,
 policies and prompts in later milestones."""
 
+import json
 import logging
 from pathlib import Path
 from typing import Literal
@@ -47,6 +48,13 @@ async def admin_home(request: Request) -> Response:
     if not is_admin(request):
         return RedirectResponse("/admin/login", status_code=303)
     return _page("dashboard.html")
+
+
+@app.get("/admin/prompts", include_in_schema=False)
+async def admin_prompts(request: Request) -> Response:
+    if not is_admin(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    return _page("prompts.html")
 
 
 @app.get("/admin/login", include_in_schema=False)
@@ -480,3 +488,274 @@ async def cache_purge(team_id: str | None = Query(None, pattern=UUID)) -> dict:
     from tomato.cache.semantic import purge
 
     return {"deleted": await purge(team_id)}
+
+
+# --- prompt registry -----------------------------------------------------------------------
+
+
+class PromptCreate(BaseModel):
+    team_id: str = Field(pattern=UUID)
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")
+    description: str = ""
+
+
+class VersionCreate(BaseModel):
+    messages: list[dict]
+    params: dict = {}
+    model: str | None = None
+    note: str = ""
+    label: str | None = None  # e.g. "staging": point a label at the new version right away
+
+
+class LabelSet(BaseModel):
+    label: str = "production"
+    version: int = Field(gt=0)
+    reason: str = ""
+
+
+class RenderIn(BaseModel):
+    version: int | None = Field(default=None, gt=0)
+    label: str | None = None
+    variables: dict = {}
+
+
+@app.get("/api/control/prompts", dependencies=admin)
+async def prompts_list(team_id: str | None = Query(None, pattern=UUID)) -> dict:
+    from tomato.prompts import registry
+
+    return {"data": await registry.list_prompts(team_id)}
+
+
+@app.post("/api/control/prompts", dependencies=admin)
+async def prompts_create(body: PromptCreate) -> dict:
+    from tomato.prompts import registry
+
+    return await registry.create_prompt(body.team_id, body.name, body.description)
+
+
+@app.get("/api/control/prompts/{prompt_id}", dependencies=admin)
+async def prompts_get(prompt_id: str = Path_(pattern=UUID)) -> dict:
+    from tomato.prompts import registry
+
+    return await registry.get_prompt(prompt_id)
+
+
+@app.post("/api/control/prompts/{prompt_id}/versions", dependencies=admin)
+async def prompts_add_version(body: VersionCreate, prompt_id: str = Path_(pattern=UUID)) -> dict:
+    from tomato.prompts import registry
+
+    if body.model and body.model not in {m.id for m in REAL_MODELS} | {
+        m.id for m in available_models()
+    }:
+        raise APIError(
+            400, f"Unknown model '{body.model}'.", "invalid_request_error", "unknown_model", "model"
+        )
+    return await registry.add_version(
+        prompt_id, body.messages, body.params, body.model, body.note, body.label
+    )
+
+
+@app.post("/api/control/prompts/{prompt_id}/labels", dependencies=admin)
+async def prompts_set_label(body: LabelSet, prompt_id: str = Path_(pattern=UUID)) -> dict:
+    """Promote (or roll back): point a label at a version. No deploy; live within 5 s."""
+    from tomato.prompts import registry
+
+    return await registry.set_label(prompt_id, body.label, body.version, reason=body.reason)
+
+
+@app.post("/api/control/prompts/{prompt_id}/render", dependencies=admin)
+async def prompts_render(body: RenderIn, prompt_id: str = Path_(pattern=UUID)) -> dict:
+    from tomato.prompts import registry
+
+    p = await registry.get_prompt(prompt_id)
+    pv = await registry.resolve(p["team_id"], p["name"], version=body.version, label=body.label)
+    return {
+        "version": pv.version,
+        "messages": registry.render(pv, body.variables),
+        "params": pv.params,
+        "model": pv.model,
+    }
+
+
+# --- eval datasets and runs ------------------------------------------------------------------
+
+
+class CaseIn(BaseModel):
+    variables: dict = {}
+    messages: list[dict] = []
+    expected: object = None
+    scorer: dict | None = None
+
+
+class DatasetCreate(BaseModel):
+    team_id: str = Field(pattern=UUID)
+    name: str = Field(min_length=1, max_length=80)
+    description: str = ""
+    scorer: dict = {"type": "contains"}
+    cases: list[CaseIn] = []
+
+
+class RunCreate(BaseModel):
+    dataset_id: str = Field(pattern=UUID)
+    prompt_id: str = Field(pattern=UUID)
+    versions: list[int] = Field(min_length=1, max_length=4)
+    models: list[str] = Field(min_length=1, max_length=4)
+
+
+async def _insert_cases(conn, dataset_id, cases: list[CaseIn]) -> int:
+    from tomato.evals.scorers import validate_config
+
+    start = await conn.fetchval(
+        "select coalesce(max(position), 0) from eval_cases where dataset_id = $1", dataset_id
+    )
+    for c in cases:
+        if c.scorer is not None:
+            validate_config(c.scorer)
+    await conn.executemany(
+        "insert into eval_cases (dataset_id, position, variables, messages, expected, scorer)"
+        " values ($1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb)",
+        [
+            (
+                dataset_id,
+                start + i + 1,
+                json.dumps(c.variables),
+                json.dumps(c.messages),
+                json.dumps(c.expected),
+                json.dumps(c.scorer) if c.scorer else None,
+            )
+            for i, c in enumerate(cases)
+        ],
+    )
+    return len(cases)
+
+
+@app.post("/api/control/datasets", dependencies=admin)
+async def datasets_create(body: DatasetCreate) -> dict:
+    from tomato.evals.scorers import validate_config
+
+    validate_config(body.scorer)
+    pool = await pg_pool.get()
+    async with pool.acquire() as conn, conn.transaction():
+        if await conn.fetchval(
+            "select 1 from eval_datasets where team_id = $1::uuid and name = $2",
+            body.team_id,
+            body.name,
+        ):
+            raise APIError(
+                409, "A dataset with that name exists.", "invalid_request_error", "conflict"
+            )
+        ds_id = await conn.fetchval(
+            "insert into eval_datasets (team_id, name, description, scorer)"
+            " values ($1::uuid, $2, $3, $4::jsonb) returning id",
+            body.team_id,
+            body.name,
+            body.description,
+            json.dumps(body.scorer),
+        )
+        n = await _insert_cases(conn, ds_id, body.cases)
+    return {"id": str(ds_id), "cases": n}
+
+
+@app.post("/api/control/datasets/{dataset_id}/cases", dependencies=admin)
+async def datasets_add_cases(cases: list[CaseIn], dataset_id: str = Path_(pattern=UUID)) -> dict:
+    pool = await pg_pool.get()
+    async with pool.acquire() as conn, conn.transaction():
+        if (
+            await conn.fetchval("select 1 from eval_datasets where id = $1::uuid", dataset_id)
+            is None
+        ):
+            raise APIError(404, "Dataset not found.", "not_found_error")
+        n = await _insert_cases(conn, dataset_id, cases)
+    return {"added": n}
+
+
+@app.get("/api/control/datasets", dependencies=admin)
+async def datasets_list(team_id: str | None = Query(None, pattern=UUID)) -> dict:
+    pool = await pg_pool.get()
+    rows = await pool.fetch(
+        "select d.id, d.team_id, d.name, d.description, d.scorer,"
+        " (select count(*) from eval_cases c where c.dataset_id = d.id) as cases"
+        " from eval_datasets d where $1::uuid is null or d.team_id = $1::uuid order by d.name",
+        team_id,
+    )
+    return {
+        "data": [
+            {
+                "id": str(r["id"]),
+                "team_id": str(r["team_id"]),
+                "name": r["name"],
+                "description": r["description"],
+                "scorer": json.loads(r["scorer"]),
+                "cases": r["cases"],
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.post("/api/control/evals/runs", dependencies=admin)
+async def runs_create(body: RunCreate) -> dict:
+    from tomato.evals.runner import create_run
+
+    return await create_run(body.dataset_id, body.prompt_id, body.versions, body.models)
+
+
+@app.get("/api/control/evals/runs", dependencies=admin)
+async def runs_list(prompt_id: str | None = Query(None, pattern=UUID)) -> dict:
+    pool = await pg_pool.get()
+    rows = await pool.fetch(
+        """
+        select r.id, r.status, r.versions, r.models, r.created_at, r.finished_at, r.summary,
+               p.name as prompt, d.name as dataset
+        from eval_runs r join prompts p on p.id = r.prompt_id
+        join eval_datasets d on d.id = r.dataset_id
+        where $1::uuid is null or r.prompt_id = $1::uuid
+        order by r.created_at desc limit 50
+        """,
+        prompt_id,
+    )
+    return {
+        "data": [
+            {
+                "id": str(r["id"]),
+                "status": r["status"],
+                "prompt": r["prompt"],
+                "dataset": r["dataset"],
+                "versions": list(r["versions"]),
+                "models": list(r["models"]),
+                "best": (json.loads(r["summary"]) or {}).get("best") if r["summary"] else None,
+                "created_at": r["created_at"].isoformat(),
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.get("/api/control/evals/runs/{run_id}", dependencies=admin)
+async def runs_get(run_id: str = Path_(pattern=UUID), advance: bool = True) -> dict:
+    """Progress + comparison. While a run is unfinished, viewing it also advances it a
+    little (bounded), so a watched run makes progress without a background worker."""
+    from tomato.evals.runner import run_report, tick
+
+    report = await run_report(run_id)
+    if advance and report["status"] in ("queued", "running"):
+        await tick(max_seconds=8.0, run_id=run_id)
+        report = await run_report(run_id)
+    return report
+
+
+@app.get("/api/control/models", dependencies=admin)
+async def models_list() -> dict:
+    """Models the gateway can serve right now (providers with keys configured)."""
+    return {
+        "data": [
+            {
+                "id": m.id,
+                "provider": m.provider,
+                "quality": m.quality,
+                "input_usd_per_m": m.input_usd_per_m,
+                "output_usd_per_m": m.output_usd_per_m,
+            }
+            for m in available_models()
+        ]
+    }

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prompts and Evals</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f5f2; --surface-1: #fcfcfb; --line: #e3e1dc; --hover: rgba(0,0,0,.04);
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --accent: #2a78d6; --good: #0ca30c; --warning: #fab219; --critical: #d03b3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --bg: #121211; --surface-1: #1a1a19; --line: #2e2e2b; --hover: rgba(255,255,255,.05);
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e86; --accent: #3987e5;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121211; --surface-1: #1a1a19; --line: #2e2e2b; --hover: rgba(255,255,255,.05);
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e86; --accent: #3987e5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text-primary);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 16px; }
+  header h1 { font-size: 18px; margin: 0; flex: 1 1 auto; }
+  a { color: var(--accent); }
+  .btn { border: 1px solid var(--line); background: var(--surface-1); color: var(--text-primary);
+         border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; text-decoration: none; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 14px; }
+  .layout > * { min-width: 0; }
+  .card { background: var(--surface-1); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .card h2 { font-size: 14px; margin: 0 0 8px; }
+  .card + .card { margin-top: 14px; }
+  .list button { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: inherit;
+                 font: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+  .list button:hover, .list button[aria-current="true"] { background: var(--hover); }
+  .muted { color: var(--text-muted); font-size: 12px; }
+  .pill { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line);
+          color: var(--text-secondary); margin-right: 4px; }
+  .pill.prod { border-color: var(--good); color: var(--text-primary); }
+  .version { border-top: 1px solid var(--line); padding: 10px 0; }
+  .version:first-of-type { border-top: 0; }
+  .vhead { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  pre { margin: 8px 0 0; padding: 10px; background: var(--bg); border-radius: 8px; overflow: auto;
+        font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 220px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 13px; white-space: nowrap; }
+  th { color: var(--text-secondary); font-weight: 500; font-size: 12px; }
+  td.num, th.num { text-align: right; }
+  tr.best td { font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  .row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 6px 0; }
+  label { font-size: 13px; color: var(--text-secondary); }
+  select { border: 1px solid var(--line); background: var(--surface-1); color: var(--text-primary);
+           border-radius: 8px; padding: 6px 10px; font: inherit; }
+  .status { font-size: 12px; color: var(--text-muted); min-height: 18px; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 6px 0; }
+  .bar span { display: block; height: 100%; background: var(--accent); }
+  @media (max-width: 820px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Prompts &amp; evals</h1>
+    <a class="btn" href="/admin">Dashboard</a>
+  </header>
+  <div class="layout">
+    <div>
+      <div class="card"><h2>Prompts</h2><div class="list" id="prompts"><div class="muted">Loading…</div></div></div>
+    </div>
+    <div id="main">
+      <div class="card"><div class="muted">Select a prompt.</div></div>
+    </div>
+  </div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtMs = (v) => v == null ? "—" : v >= 1000 ? (v / 1000).toFixed(2) + " s" : Math.round(v) + " ms";
+const fmtPct = (v) => v == null ? "—" : (v * 100).toFixed(1) + "%";
+const fmtInr = (v) => v == null ? "—" : "₹" + (v === 0 ? "0" : v < 1 ? String(Number(v.toPrecision(3))) : v.toFixed(2));
+let current = null, runTimer = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
+  if (r.status === 401) { location.href = "/admin/login"; throw new Error("auth"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error?.message || r.statusText);
+  return data;
+}
+
+async function loadPrompts() {
+  const { data } = await api("/api/control/prompts");
+  $("prompts").innerHTML = data.length ? data.map(p => `
+    <button data-id="${esc(p.id)}" aria-current="${current && current.id === p.id}">
+      <div><b>${esc(p.name)}</b></div>
+      <div class="muted">${esc(p.team_name)} · v${esc(p.latest_version ?? "—")}
+        ${Object.entries(p.labels || {}).map(([l, v]) => `· ${esc(l)}→v${esc(v)}`).join(" ")}</div>
+    </button>`).join("") : '<div class="muted">No prompts yet. Create one via POST /api/control/prompts.</div>';
+}
+
+async function openPrompt(id) {
+  clearInterval(runTimer);
+  const p = await api("/api/control/prompts/" + id);
+  const [ds, runs] = await Promise.all([
+    api("/api/control/datasets?team_id=" + p.team_id),
+    api("/api/control/evals/runs?prompt_id=" + id),
+  ]);
+  current = p;
+  loadPrompts();
+  const labelsByVersion = {};
+  for (const [l, v] of Object.entries(p.labels)) (labelsByVersion[v] ||= []).push(l);
+  const versions = p.versions.slice().reverse().map(v => `
+    <div class="version">
+      <div class="vhead"><b>v${v.version}</b>
+        ${(labelsByVersion[v.version] || []).map(l => `<span class="pill ${l === "production" ? "prod" : ""}">${esc(l)}</span>`).join("")}
+        <span class="muted">${esc(v.note)} · ${v.model ? esc(v.model) + " · " : ""}vars: ${esc(v.variables.join(", ") || "none")}</span>
+        <span style="flex:1"></span>
+        ${p.labels.production === v.version ? "" :
+          `<button class="btn" data-promote="${v.version}">Promote to production</button>`}
+      </div>
+      <pre>${esc(v.messages.map(m => `[${m.role}] ${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`).join("\n\n"))}</pre>
+    </div>`).join("");
+  const history = p.history.slice(0, 8).map(h =>
+    `<div class="muted">${esc(new Date(h.at).toLocaleString())}: ${esc(h.label)} v${esc(h.from ?? "—")} → v${esc(h.to)} ${h.reason ? "· " + esc(h.reason) : ""}</div>`).join("");
+  $("main").innerHTML = `
+    <div class="card">
+      <h2>${esc(p.name)}</h2><div class="muted">${esc(p.description)}</div>
+      <div class="status" id="promote-status"></div>
+      ${versions}
+      ${history ? `<h2 style="margin-top:10px">Label history</h2>${history}` : ""}
+    </div>
+    <div class="card">
+      <h2>Compare versions</h2>
+      ${ds.data.length ? `
+      <div class="row"><label>Dataset <select id="ds">${ds.data.map(d => `<option value="${esc(d.id)}">${esc(d.name)} (${d.cases} cases · ${esc(d.scorer.type)})</option>`).join("")}</select></label></div>
+      <div class="row"><label>Versions:</label>${p.versions.map(v => `<label><input type="checkbox" name="ver" value="${v.version}" ${v.version >= p.versions.length - 1 ? "checked" : ""}> v${v.version}</label>`).join("")}</div>
+      <div class="row"><label>Models:</label><span id="models" class="muted">loading…</span></div>
+      <div class="row"><button class="btn primary" id="start">Run eval</button><span class="status" id="run-status"></span></div>` :
+      '<div class="muted">No datasets for this team. Create one via POST /api/control/datasets.</div>'}
+    </div>
+    <div class="card"><h2>Runs</h2><div id="runs">${runs.data.length ? runs.data.map(r => `
+      <button class="btn" style="margin:0 6px 6px 0" data-run="${esc(r.id)}">${esc(new Date(r.created_at).toLocaleString())} · ${esc(r.status)}
+      ${r.best ? `· best v${r.best.version} ${esc(r.best.model)}` : ""}</button>`).join("") : '<div class="muted">No runs yet.</div>'}</div>
+      <div id="run"></div></div>`;
+  if (ds.data.length) loadModels();
+}
+
+async function loadModels() {
+  const { data } = await api("/api/control/models");
+  $("models").innerHTML = data.length ? data.map((m, i) =>
+    `<label><input type="checkbox" name="model" value="${esc(m.id)}" ${i < 2 ? "checked" : ""}> ${esc(m.id)}</label>`).join(" ")
+    : '<span class="muted">No providers configured.</span>';
+}
+
+async function startRun() {
+  const versions = [...document.querySelectorAll('input[name=ver]:checked')].map(x => Number(x.value));
+  const models = [...document.querySelectorAll('input[name=model]:checked')].map(x => x.value);
+  $("run-status").textContent = "Starting…";
+  try {
+    const r = await api("/api/control/evals/runs", { method: "POST", body: JSON.stringify({
+      dataset_id: $("ds").value, prompt_id: current.id, versions, models }) });
+    $("run-status").textContent = `Queued ${r.results} results.`;
+    watchRun(r.id);
+  } catch (e) { $("run-status").textContent = "Couldn't start: " + e.message; }
+}
+
+function renderRun(r) {
+  const done = (r.progress.done || 0) + (r.progress.error || 0);
+  const best = r.summary.best;
+  const cells = r.summary.cells.map(c => `
+    <tr class="${best && best.version === c.version && best.model === c.model ? "best" : ""}">
+      <td>v${c.version}</td><td>${esc(c.model)}</td>
+      <td class="num">${fmtPct(c.accuracy)}</td><td class="num">${fmtPct(c.pass_rate)}</td>
+      <td class="num">${fmtMs(c.latency_p50_ms)}</td><td class="num">${fmtMs(c.latency_p95_ms)}</td>
+      <td class="num">${fmtInr(c.cost_per_case_inr)}</td><td class="num">${fmtInr(c.cost_inr)}</td>
+      <td class="num">${c.errors}</td></tr>`).join("");
+  const promote = best && r.status === "done" && current.labels.production !== best.version
+    ? `<button class="btn primary" data-promote="${best.version}">Promote v${best.version} to production</button>` : "";
+  $("run").innerHTML = `
+    <div class="muted" style="margin-top:8px">${esc(r.dataset)} · status ${esc(r.status)} · ${done}/${r.progress.total} done</div>
+    <div class="bar"><span style="width:${r.progress.total ? (100 * done / r.progress.total).toFixed(1) : 0}%"></span></div>
+    <div class="scroll"><table><thead><tr><th>Version</th><th>Model</th><th class="num">Accuracy</th><th class="num">Pass rate</th>
+      <th class="num">p50</th><th class="num">p95</th><th class="num">₹ / case</th><th class="num">₹ total</th><th class="num">Errors</th></tr></thead>
+      <tbody>${cells}</tbody></table></div>
+    ${best ? `<div class="row"><span>Best: <b>v${best.version} on ${esc(best.model)}</b> (accuracy, then cost, then latency)</span>${promote}</div>` : ""}
+    <details><summary class="muted">Per-case results</summary><div class="scroll"><table><thead><tr><th>Case</th><th>Version</th><th>Model</th>
+      <th class="num">Score</th><th>Detail</th><th>Output</th></tr></thead><tbody>${r.results.map(x => `
+      <tr><td>${x.case}</td><td>v${x.version}</td><td>${esc(x.model)}</td><td class="num">${x.score == null ? "—" : x.score.toFixed(2)}</td>
+      <td>${esc(x.error || x.detail || "")}</td><td>${esc((x.output || "").slice(0, 120))}</td></tr>`).join("")}</tbody></table></div></details>`;
+}
+
+async function watchRun(id) {
+  clearInterval(runTimer);
+  runTimer = null;
+  const step = async () => {
+    try {
+      const r = await api("/api/control/evals/runs/" + id);  // also advances an unfinished run
+      renderRun(r);
+      return r.status === "done" || r.status === "failed";
+    } catch (e) { $("run").textContent = "Couldn't load run: " + e.message; return true; }
+  };
+  if (await step()) return;  // finished runs are static: no polling (keeps buttons stable)
+  runTimer = setInterval(async () => {
+    if (await step()) { clearInterval(runTimer); runTimer = null; }
+  }, 2500);
+}
+
+async function promote(version, button) {
+  // Two-step, in-page confirmation (no blocking browser dialog).
+  if (button.dataset.armed !== "1") {
+    button.dataset.armed = "1";
+    const label = button.textContent;
+    button.textContent = `Confirm: production → v${version} (live in 5 s)`;
+    setTimeout(() => { if (button.isConnected) { button.dataset.armed = ""; button.textContent = label; } }, 5000);
+    return;
+  }
+  button.disabled = true;
+  try {
+    const r = await api(`/api/control/prompts/${current.id}/labels`, { method: "POST",
+      body: JSON.stringify({ label: "production", version, reason: "promoted from admin UI" }) });
+    await openPrompt(current.id);
+    $("promote-status").textContent = `production: v${r.previous ?? "—"} → v${r.version} (live within ${r.effective_within_s}s)`;
+  } catch (e) { button.disabled = false; $("promote-status").textContent = "Promote failed: " + e.message; }
+}
+
+document.addEventListener("click", (e) => {
+  const p = e.target.closest("[data-id]"); if (p) return openPrompt(p.dataset.id);
+  const pr = e.target.closest("[data-promote]"); if (pr) return promote(Number(pr.dataset.promote), pr);
+  const run = e.target.closest("[data-run]"); if (run) return watchRun(run.dataset.run);
+  if (e.target.id === "start") return startRun();
+});
+loadPrompts().catch(e => { if (e.message !== "auth") $("prompts").textContent = "Couldn't load: " + e.message; });
+</script>
+</body>
+</html>

@@ -104,6 +104,12 @@ class Settings(BaseSettings):
     # separately as "saved by cache"). 0 makes hits free for teams.
     cache_hit_charge_fraction: float = 1.0
 
+    # Evals: the runner calls the gateway over HTTP like any client
+    gateway_url: str = "http://localhost:8000"
+    eval_concurrency: int = 4
+    eval_max_results_per_run: int = 2000
+    eval_request_timeout_s: float = 120.0
+
     @field_validator(
         "mock_providers", "openrouter_ignore_hosts", "guardrail_classifier_models", mode="before"
     )

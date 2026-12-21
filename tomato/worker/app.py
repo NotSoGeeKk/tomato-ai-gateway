@@ -48,3 +48,12 @@ async def sweep_cache() -> dict:
     from tomato.cache.semantic import sweep_expired
 
     return {"deleted": await sweep_expired()}
+
+
+@app.api_route(
+    "/internal/evals/tick", methods=["GET", "POST"], dependencies=[Depends(require_worker_secret)]
+)
+async def evals_tick(max_seconds: float = 40.0, run_id: str | None = None) -> dict:
+    from tomato.evals.runner import tick
+
+    return await tick(max_seconds=min(max(max_seconds, 1.0), 250.0), run_id=run_id)

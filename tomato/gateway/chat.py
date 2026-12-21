@@ -41,11 +41,13 @@ from tomato.gateway.router import build_chain
 from tomato.gateway.routes import ROUTE_HEADER, resolve
 from tomato.guardrails import pii, schema, topics
 from tomato.observability.trace import TraceContext, emit
+from tomato.prompts import registry as prompt_registry
 from tomato.providers import ProviderError, available_models, registry
 from tomato.providers.openai_compat import estimated_usage
 from tomato.tokens import estimate_prompt_tokens
 
 CHAOS_HEADER = "x-tomato-chaos"
+FALLBACK_HEADER = "x-tomato-fallback"  # "off": a pinned model is the only candidate
 
 
 def parse_chaos(header: str | None) -> set[str]:
@@ -101,6 +103,8 @@ async def handle_chat(
         raw = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise invalid_request("Request body is not valid JSON.") from None
+    if isinstance(raw, dict) and raw.get("prompt") is not None:
+        raw = await _apply_prompt(raw, principal, ctx)  # render a registry prompt
     body = validate_body(raw)
 
     s = get_settings()
@@ -162,6 +166,10 @@ async def handle_chat(
     )
     if not chain:
         raise all_providers_failed("No providers are configured for this request.")
+    if request.headers.get(FALLBACK_HEADER, "").lower() == "off" and resolution.source in (
+        "pinned_model",
+    ):
+        chain = chain[:1]  # exactly the requested model (e.g. eval comparisons)
 
     # Budget: reserve an estimate now (429 if the team is out), settle actual usage after.
     prompt_est = estimate_prompt_tokens(body)
@@ -237,6 +245,7 @@ async def handle_chat(
             pii.restore_completion(result, redactor)
         result["model"] = model.id
         result["usage"] = public_usage(ctx.usage)
+        ctx.response_headers["X-Tomato-Cost-Inr"] = f"{ctx.cost_inr:.6f}"
         ctx.mark_first_byte()
         if stream_out:
             headers = _headers(ctx)
@@ -359,6 +368,44 @@ async def _enforce_schema(
     result["choices"][0]["finish_reason"] = "stop"
     ctx.metadata["schema"] = {"valid": True, "repaired": True, "first_errors": errors[:3]}
     return result
+
+
+async def _apply_prompt(raw: dict[str, Any], principal: Principal, ctx: TraceContext) -> dict:
+    """Render a registry prompt into the request.
+
+    "prompt": "name" | {"id": "name", "version": 2 | "label": "staging", "variables": {...}}
+    Template messages come first, then any request messages. Version params (temperature,
+    max_tokens, response_format, ...) are defaults the request can override; the version's
+    model applies when the request asks for "auto" or names no model.
+    """
+    spec = raw["prompt"]
+    if isinstance(spec, str):
+        spec = {"id": spec}
+    if not isinstance(spec, dict) or not isinstance(spec.get("id"), str):
+        raise invalid_request("'prompt' must be a name or {\"id\": name, ...}.", "prompt")
+    version, label = spec.get("version"), spec.get("label")
+    if version is not None and (not isinstance(version, int) or version < 1):
+        raise invalid_request("'prompt.version' must be a positive integer.", "prompt.version")
+    variables = spec.get("variables") or {}
+    if not isinstance(variables, dict):
+        raise invalid_request("'prompt.variables' must be an object.", "prompt.variables")
+    pv = await prompt_registry.resolve(principal.team_id, spec["id"], version=version, label=label)
+    body = {k: v for k, v in raw.items() if k != "prompt"}
+    extra = raw.get("messages") or []
+    if not isinstance(extra, list):
+        raise invalid_request("'messages' must be an array.", "messages")
+    body["messages"] = prompt_registry.render(pv, variables) + extra
+    for k, v in pv.params.items():
+        body.setdefault(k, v)
+    if pv.model and body.get("model", "auto") in ("auto", "", None):
+        body["model"] = pv.model
+    ctx.metadata["prompt"] = {
+        "name": pv.name,
+        "version": pv.version,
+        "label": None if version is not None else (label or prompt_registry.DEFAULT_LABEL),
+    }
+    ctx.response_headers["X-Tomato-Prompt"] = f"{pv.name}@v{pv.version}"
+    return body
 
 
 async def _completion_as_sse(

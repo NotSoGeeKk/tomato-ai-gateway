@@ -48,7 +48,13 @@
   /TTL/enable; embed only when the scope has entries; hits charged through budgets (saved spend reported);
   redacted storage; skip/refresh header; purge + sweep. Live: paraphrases 0.994/0.970 hit, 'refund policy'
   0.916 / 'order 4522' 0.928 / negation 0.855 miss
-- [ ] **M6** prompt registry (versions + labels, promote = move label), eval datasets + runner
+- [x] **M6** prompt registry: immutable versions with {{variables}}, default params/model, labels, promote =
+  move label (audited, live within 5 s, rollback = promote old), `prompt` field in chat requests (rendered
+  before PII redaction). Evals: datasets + scorers (exact/contains/regex/json_match/llm_judge), runs = versions
+  x models x cases through the gateway (pinned, fallback off, cache skipped, traced), SKIP LOCKED work queue,
+  transient errors retried, summary accuracy/pass rate/p50/p95/cost + best; admin page /admin/prompts with
+  one-click promote. Live: refund-decider v1 0.58 -> v2 1.00 on gpt-oss-20b and gemini-3.5-flash-lite;
+  best = v2 on gpt-oss-20b (12x cheaper); promoted from the UI
 - [ ] **M8** refund agent on mock orders DB through the gateway
 - [ ] **G1** admin UI (Jinja + HTMX), **G2** load test (50 streams vs mock), deploy, README
 - [ ] **Bonus** MCP server, Hindi PII, A/B routing, shadow traffic (G3)
