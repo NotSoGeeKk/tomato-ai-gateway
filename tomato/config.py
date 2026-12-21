@@ -79,7 +79,20 @@ class Settings(BaseSettings):
     budget_reservation_ttl_s: float = 600.0  # an unsettled reservation stops counting after this
     limits_redis_timeout_ms: int = 150  # limits fail open if Redis is slower than this
 
-    @field_validator("mock_providers", "openrouter_ignore_hosts", mode="before")
+    # Guardrails
+    pii_redaction_enabled: bool = True
+    pii_restore_responses: bool = True  # put original values back in what the client receives
+    # Classifier for blocked topics the keyword pass misses (first available model wins).
+    guardrail_classifier_models: Annotated[list[str], NoDecode] = [
+        "groq/openai/gpt-oss-20b",
+        "gemini/gemini-3.5-flash-lite",
+    ]
+    guardrail_classifier_timeout_s: float = 2.5
+    json_repair_enabled: bool = True
+
+    @field_validator(
+        "mock_providers", "openrouter_ignore_hosts", "guardrail_classifier_models", mode="before"
+    )
     @classmethod
     def _split_csv(cls, v: object) -> object:
         if isinstance(v, str):

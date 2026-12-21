@@ -84,3 +84,22 @@ def install_error_handlers(app: FastAPI) -> None:
         type_ = "not_found_error" if exc.status_code == 404 else "invalid_request_error"
         err = APIError(exc.status_code, str(exc.detail), type_)
         return JSONResponse(err.body(), status_code=exc.status_code)
+
+
+def content_blocked(topic: str) -> APIError:
+    return APIError(
+        400,
+        f"Request blocked by your team's content policy: the topic '{topic}' is not allowed.",
+        "invalid_request_error",
+        "content_policy_violation",
+    )
+
+
+def schema_failed(errors: list[str]) -> APIError:
+    return APIError(
+        502,
+        "The model's reply did not match the requested JSON schema, even after one automatic "
+        "repair attempt: " + "; ".join(errors[:5]),
+        "api_error",
+        "json_schema_validation_failed",
+    )

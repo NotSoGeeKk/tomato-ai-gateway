@@ -1,10 +1,11 @@
 """POST /v1/chat/completions: the hot path.
 
-Stages: rate limit (per key) -> validate -> resolve policy (route / alias / team default)
--> build chain -> budget reservation (per team) -> attempt loop (chaos, circuit breaker,
-retries, backoff, timeouts; see resilience.py) -> respond -> post-response work: settle
-actual usage against the budget, breaker success record, trace (after the last byte).
-Guardrails and cache slot into this file in later milestones.
+Stages: rate limit (per key) -> validate -> guardrails in (PII redaction, blocked topics,
+schema check) -> resolve policy (route / alias / team default) -> build chain -> budget
+reservation (per team) -> attempt loop (chaos, circuit breaker, retries, backoff, timeouts;
+see resilience.py) -> guardrails out (JSON-schema validation + one repair, PII restored for
+the client) -> respond -> post-response work: settle actual usage against the budget,
+breaker success record, trace (after the last byte). The semantic cache slots in later.
 
 Streaming rule: we pull the FIRST chunk from a provider before sending any bytes to the
 client. Until then a failure can fall back to the next provider; after it, a failure
@@ -23,12 +24,18 @@ from starlette.background import BackgroundTask
 
 from tomato.catalog import ModelSpec
 from tomato.config import get_settings
-from tomato.errors import all_providers_failed, invalid_request
+from tomato.errors import (
+    all_providers_failed,
+    content_blocked,
+    invalid_request,
+    schema_failed,
+)
 from tomato.gateway import breaker, limits
 from tomato.gateway.auth import Principal
 from tomato.gateway.resilience import AllProvidersFailed, run_chain
 from tomato.gateway.router import build_chain
 from tomato.gateway.routes import ROUTE_HEADER, resolve
+from tomato.guardrails import pii, schema, topics
 from tomato.observability.trace import TraceContext, emit
 from tomato.providers import ProviderError, available_models, registry
 from tomato.providers.openai_compat import estimated_usage
@@ -101,6 +108,23 @@ async def handle_chat(
     ctx.stream = stream
     ctx.chaos = sorted(chaos)
 
+    # Guardrails, input side. Everything after this point only sees the redacted body.
+    redactor = pii.Redactor()
+    if s.pii_redaction_enabled:
+        body = pii.redact_body(body, redactor)
+        if redactor.counts:
+            ctx.metadata["pii_redacted"] = dict(redactor.counts)
+            body = pii.add_placeholder_note(body)
+    ctx.metadata["request_preview"] = _preview(topics.latest_user_text(body))
+    verdict = await topics.check(body, principal.blocked_topics, ctx.metadata)
+    if verdict is not None:
+        ctx.metadata["blocked_topic"] = {"topic": verdict.topic, "via": verdict.via}
+        raise content_blocked(verdict.topic)
+    schema_req = schema.requested(body)  # 400 on an invalid schema
+    stream_out = stream
+    if schema_req is not None and stream:
+        stream = False  # must see the whole reply to validate it; re-streamed below
+
     models = available_models()
     resolution = await resolve(requested, request.headers.get(ROUTE_HEADER), principal, models)
     ctx.routing_policy = resolution.policy
@@ -170,20 +194,165 @@ async def handle_chat(
         raise all_providers_failed(f"All providers failed. Tried: {tried}") from None
 
     ctx.served_by(model)
+    restore = s.pii_restore_responses and redactor.active
     if not stream:
         ctx.record_usage(result.get("usage"), model)
+        if schema_req is not None:
+            result = await _enforce_schema(ctx, body, result, model, schema_req)
+        ctx.metadata["response_preview"] = _preview(_reply_text(result))  # still redacted
+        if restore:
+            pii.restore_completion(result, redactor)
         result["model"] = model.id
-        result["usage"] = public_usage(result.get("usage"))
+        result["usage"] = public_usage(ctx.usage)
         ctx.mark_first_byte()
+        if stream_out:
+            headers = _headers(ctx)
+            headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+            return StreamingResponse(
+                _completion_as_sse(ctx, result, include_usage),
+                media_type="text/event-stream",
+                headers=headers,
+            )
         return JSONResponse(result, headers=_headers(ctx), background=BackgroundTask(emit, ctx))
 
     headers = _headers(ctx)
     headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    restorer = pii.ChunkRestorer(redactor) if restore else None
     return StreamingResponse(
-        _relay(ctx, first, upstream, model, include_usage, body),
+        _relay(ctx, first, upstream, model, include_usage, body, restorer),
         media_type="text/event-stream",
         headers=headers,
     )
+
+
+async def _enforce_schema(
+    ctx: TraceContext,
+    body: dict[str, Any],
+    result: dict[str, Any],
+    model: ModelSpec,
+    req: schema.SchemaRequest,
+) -> dict[str, Any]:
+    """Validate the reply against the requested schema; one repair call if it fails."""
+    s = get_settings()
+    msg = result["choices"][0]["message"]
+    if msg.get("tool_calls"):
+        ctx.metadata["schema"] = {"skipped": "tool_calls"}
+        return result
+    clean, errors = schema.check_reply(msg.get("content"), req)
+    if clean is not None:
+        msg["content"] = clean
+        ctx.metadata["schema"] = {"valid": True, "repaired": False}
+        return result
+    ctx.metadata["schema"] = {"valid": False, "first_errors": errors[:3]}
+    if not s.json_repair_enabled:
+        raise schema_failed(errors)
+    try:
+        with ctx.provider_timer():
+            async with asyncio.timeout(s.attempt_timeout_s):
+                fixed = await registry()[model.provider].complete(
+                    schema.repair_body(body, msg.get("content"), errors, req), model
+                )
+    except (ProviderError, TimeoutError) as e:
+        ctx.metadata["schema"]["repair_error"] = type(e).__name__
+        raise schema_failed(errors) from None
+    ctx.add_usage(fixed.get("usage"), model)
+    clean, repair_errors = schema.check_reply(fixed["choices"][0]["message"].get("content"), req)
+    if clean is None:
+        ctx.metadata["schema"]["repair_errors"] = repair_errors[:3]
+        raise schema_failed(repair_errors)
+    msg["content"] = clean
+    result["choices"][0]["finish_reason"] = "stop"
+    ctx.metadata["schema"] = {"valid": True, "repaired": True, "first_errors": errors[:3]}
+    return result
+
+
+async def _completion_as_sse(
+    ctx: TraceContext, result: dict[str, Any], include_usage: bool
+) -> AsyncIterator[bytes]:
+    """Stream an already-complete (validated) reply in OpenAI chunk format."""
+    base = {
+        "id": result["id"],
+        "object": "chat.completion.chunk",
+        "created": result["created"],
+        "model": result["model"],
+    }
+    try:
+        for ch in result["choices"]:
+            i, msg = ch["index"], ch["message"]
+            yield _sse(
+                {
+                    **base,
+                    "choices": [
+                        {
+                            "index": i,
+                            "delta": {"role": "assistant", "content": ""},
+                            "finish_reason": None,
+                        }
+                    ],
+                }
+            )
+            if msg.get("content"):
+                yield _sse(
+                    {
+                        **base,
+                        "choices": [
+                            {
+                                "index": i,
+                                "delta": {"content": msg["content"]},
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
+                )
+            for k, tc in enumerate(msg.get("tool_calls") or []):
+                yield _sse(
+                    {
+                        **base,
+                        "choices": [
+                            {
+                                "index": i,
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": k,
+                                            "id": tc["id"],
+                                            "type": "function",
+                                            "function": tc["function"],
+                                        }
+                                    ]
+                                },
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
+                )
+            yield _sse(
+                {
+                    **base,
+                    "choices": [
+                        {"index": i, "delta": {}, "finish_reason": ch.get("finish_reason")}
+                    ],
+                }
+            )
+        if include_usage:
+            yield _sse({**base, "choices": [], "usage": result.get("usage")})
+        yield _sse("[DONE]")
+    finally:
+        with anyio.CancelScope(shield=True):
+            await emit(ctx)
+
+
+def _preview(text: str | None, limit: int = 300) -> str:
+    text = (text or "").strip()
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _reply_text(result: dict[str, Any]) -> str:
+    msg = (result.get("choices") or [{}])[0].get("message") or {}
+    if msg.get("content"):
+        return msg["content"]
+    calls = msg.get("tool_calls") or []
+    return " ".join(f"{c['function']['name']}({c['function']['arguments']})" for c in calls)
 
 
 async def _relay(
@@ -193,6 +362,7 @@ async def _relay(
     model: ModelSpec,
     include_usage: bool,
     body: dict[str, Any],
+    restorer: pii.ChunkRestorer | None = None,
 ) -> AsyncIterator[bytes]:
     """Forward provider chunks as SSE. A gap longer than STREAM_IDLE_TIMEOUT_S ends the
     stream with an error event. The trace is emitted after [DONE] has been sent, i.e.
@@ -215,6 +385,8 @@ async def _relay(
                         streamed.append(delta.get("content") or "")
                         for tc in delta.get("tool_calls") or ():
                             streamed.append((tc.get("function") or {}).get("arguments") or "")
+                    if restorer is not None:  # client gets real values back; we keep redacted
+                        chunk = restorer.process(chunk)
                     yield _sse(chunk)
                 with ctx.provider_timer():
                     try:
@@ -247,6 +419,7 @@ async def _relay(
         ctx.metadata["client_disconnected"] = True
         raise
     finally:
+        ctx.metadata["response_preview"] = _preview("".join(streamed))  # redacted text
         if ctx.usage is None:
             # Client disconnected or the stream broke before the provider sent usage: the
             # provider still bills what it generated, so account an estimate.

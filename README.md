@@ -47,6 +47,16 @@ Or use any OpenAI SDK with `base_url="http://localhost:8000/v1"`.
   `POST /api/control/teams/{id}/keys`, `PATCH /api/control/keys/{id}` (rpm), `POST /api/control/keys/{id}/revoke`.
   Changes reach every gateway instance within `AUTH_CACHE_TTL_S` (30 s).
 
+## Guardrails
+
+- **PII**: phone, email, Aadhaar, PAN (incl. Devanagari digits) are replaced with placeholders such as
+  `[PHONE_1]` before any provider call and in all traces; the client's response gets the real values back
+  (content, streamed text and tool-call arguments). `PII_RESTORE_RESPONSES=false` keeps placeholders.
+- **Blocked topics** (`blocked_topics` per team): keyword stems first, then a small classifier model.
+  Blocked requests get `400` `content_policy_violation` and never reach a provider.
+- **Structured output**: with `response_format` `json_schema` / `json_object` the reply is validated; one
+  automatic repair call on failure; `502` `json_schema_validation_failed` if still invalid.
+
 ## Observability
 
 - Every chat request emits a trace after its last byte; `X-Tomato-Session: <id>` groups an agent run.

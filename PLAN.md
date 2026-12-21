@@ -37,7 +37,11 @@
   token budgets per day/month/total in IST (integer micro-₹; reserve-then-settle so bursts can't overspend;
   counters rebuilt from the trace ledger; fail open); team/key/usage admin API; live check: budget tokens ==
   provider-reported tokens (432/432), spend == ledger. OpenRouter host CoreWeave excluded (tool calls as text)
-- [ ] **M5** PII redaction (phone/email/Aadhaar+Verhoeff/PAN), blocked topics, JSON-schema repair
+- [x] **M5** PII (phone/email/Aadhaar [4-4-4, Verhoeff or keyword]/PAN, Devanagari digits + Hindi keywords)
+  redacted before providers, classifier and traces; restored for the client incl. streamed + tool-call args;
+  placeholder note so models use them (live: 4/4 models repeat + pass to tools). Blocked topics: stem keywords
+  then gpt-oss-20b classifier (~450 ms, only for teams with topics; fails open). JSON schema: validate, strip
+  fences, one repair with exact errors, 502 if still invalid; streamed schema requests validated first
 - [ ] **M4** semantic cache (pgvector, Gemini embeddings, entity guard, per-team threshold/TTL)
 - [ ] **M6** prompt registry (versions + labels, promote = move label), eval datasets + runner
 - [ ] **M8** refund agent on mock orders DB through the gateway

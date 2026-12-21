@@ -108,16 +108,37 @@ class TraceContext:
                 usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
             )
 
+    def add_usage(self, usage: dict[str, Any] | None, model: ModelSpec) -> None:
+        """Accumulate usage from an additional provider call (e.g. a JSON repair)."""
+        if not usage:
+            return
+        if self.usage is None:
+            self.record_usage(usage, model)
+            return
+        merged = {
+            k: (self.usage.get(k) or 0) + (usage.get(k) or 0)
+            for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+        }
+        merged["estimated"] = bool(self.usage.get("estimated") or usage.get("estimated"))
+        previous = self.cost_inr
+        self.record_usage(usage, model)
+        self.cost_inr += previous
+        self.usage = merged
+
     def fail(self, err: APIError) -> None:
+        from tomato.guardrails.pii import redact_text  # provider errors can echo input
+
         self.status = "error"
         self.http_status = err.status
         self.error_type = err.code or err.type
-        self.error_message = err.message[:500]
+        self.error_message = redact_text(err.message[:500])
 
     def stream_failed(self, message: str) -> None:
+        from tomato.guardrails.pii import redact_text
+
         self.status = "stream_error"
         self.error_type = "upstream_stream_error"
-        self.error_message = message[:500]
+        self.error_message = redact_text(message[:500])
 
     def finish(self) -> None:
         if self.finished_at is None:

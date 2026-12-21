@@ -11,6 +11,10 @@ anyio==4.16.0
     #   starlette
 asyncpg==0.32.0
     # via tomato-ai-platform
+attrs==26.1.0
+    # via
+    #   jsonschema
+    #   referencing
 certifi==2026.11.20
     # via
     #   httpcore
@@ -27,6 +31,10 @@ idna==3.22
     # via
     #   anyio
     #   httpx
+jsonschema==4.26.0
+    # via tomato-ai-platform
+jsonschema-specifications==2025.9.1
+    # via jsonschema
 opentelemetry-api==1.46.2
     # via fastapi
 pydantic==2.14.4
@@ -41,6 +49,14 @@ python-dotenv==1.2.4
     # via pydantic-settings
 redis==8.2.1
     # via tomato-ai-platform
+referencing==0.37.0
+    # via
+    #   jsonschema
+    #   jsonschema-specifications
+rpds-py==2026.9.1
+    # via
+    #   jsonschema
+    #   referencing
 starlette==1.11.2
     # via fastapi
 typing-extensions==4.16.0
@@ -51,6 +67,7 @@ typing-extensions==4.16.0
     #   pydantic
     #   pydantic-core
     #   pydantic-settings
+    #   referencing
     #   starlette
     #   typing-inspection
 typing-inspection==0.4.5
