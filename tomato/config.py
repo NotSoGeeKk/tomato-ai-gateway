@@ -110,6 +110,13 @@ class Settings(BaseSettings):
     eval_max_results_per_run: int = 2000
     eval_request_timeout_s: float = 120.0
 
+    # Reference refund agent (a client of the gateway, like any team's app)
+    agent_api_key: str | None = None  # the "support" team's key (scripts/setup_agent.py)
+    agent_gateway_url: str | None = None  # default: GATEWAY_URL + "/v1"
+    agent_model: str = "auto"  # "auto" -> the prompt version's model / team policy
+    agent_prompt: str = "refund-agent"  # system prompt comes from the prompt registry
+    agent_max_steps: int = 8
+
     @field_validator(
         "mock_providers", "openrouter_ignore_hosts", "guardrail_classifier_models", mode="before"
     )

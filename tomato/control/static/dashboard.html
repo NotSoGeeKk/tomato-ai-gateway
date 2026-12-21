@@ -413,6 +413,8 @@ $("traces").addEventListener("keydown", e => { const tr = e.target.closest("tr[d
 $("close").addEventListener("click", () => $("detail").close());
 let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => lastMetrics && render(lastMetrics), 150); });
 setInterval(() => { if (!document.hidden) load(); }, 30000);
+const initialSession = new URLSearchParams(location.search).get("session");
+if (initialSession) { state.session = initialSession; $("session").value = initialSession; }
 loadTeams(); load();
 </script>
 </body>

@@ -17,7 +17,7 @@
 | `/v1/*`, `/api/eval/*` | Gateway (data plane) | `api/gateway.py` |
 | `/api/control/*`, `/admin/*` | Control plane + admin UI | `api/control.py` |
 | `/internal/*` | Worker (trace drain, eval jobs, shadow) | `api/worker.py` |
-| `/agent/*` | Refund agent (M8) | `api/agent.py` |
+| `/agent`, `/agent/*` | Reference refund agent (M8) | `api/agent.py` |
 
 ## Milestones
 - [x] **0. Scaffold:** repo, config, migrations, mock providers, eval hooks, chat endpoint, chain routing, chaos, tests
@@ -55,7 +55,12 @@
   transient errors retried, summary accuracy/pass rate/p50/p95/cost + best; admin page /admin/prompts with
   one-click promote. Live: refund-decider v1 0.58 -> v2 1.00 on gpt-oss-20b and gemini-3.5-flash-lite;
   best = v2 on gpt-oss-20b (12x cheaper); promoted from the UI
-- [ ] **M8** refund agent on mock orders DB through the gateway
+- [x] **M8** refund agent: separate service (/agent, own `refund_agent` schema, fictional seed data), OpenAI
+  SDK -> gateway with the support team's key; system prompt + model from the registry (refund-agent@production);
+  tools lookup_customer / list_recent_orders / get_order / request_refund (policy-in-code, atomic) /
+  escalate_to_human; identity-first + ownership checks; refund-claim guard; X-Tomato-Session per conversation,
+  dashboard deep link. Live: 6 scenarios incl. Hindi + jailbreak all truthful; Groq 429s opened its breaker
+  and the agent kept working on OpenRouter
 - [ ] **G1** admin UI (Jinja + HTMX), **G2** load test (50 streams vs mock), deploy, README
 - [ ] **Bonus** MCP server, Hindi PII, A/B routing, shadow traffic (G3)
 

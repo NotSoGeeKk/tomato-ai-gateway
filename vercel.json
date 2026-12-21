@@ -10,9 +10,21 @@
     "api/control.py": {
       "maxDuration": 60,
       "includeFiles": "tomato/control/static/**"
+    },
+    "api/agent.py": {
+      "maxDuration": 120,
+      "includeFiles": "tomato/agent/static/**"
     }
   },
   "rewrites": [
+    {
+      "source": "/agent",
+      "destination": "/api/agent"
+    },
+    {
+      "source": "/agent/:path*",
+      "destination": "/api/agent"
+    },
     {
       "source": "/v1/:path*",
       "destination": "/api/gateway"

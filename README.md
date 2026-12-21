@@ -11,7 +11,7 @@ Needs `uv`, Homebrew `postgresql@18` + `pgvector`, and a local Redis.
 cp .env.example .env          # then fill in provider keys
 ./scripts/dev_db.sh start     # project-local Postgres on :5433 (data in .localdb/)
 uv run python scripts/migrate.py
-./scripts/dev.sh              # gateway :8000, control plane :8001, worker :8002
+./scripts/dev.sh              # gateway :8000, control :8001, worker :8002, agent :8003
 ```
 
 Docker alternative: `docker compose up -d` (see the comment in `docker-compose.yml`).
@@ -79,6 +79,16 @@ Or use any OpenAI SDK with `base_url="http://localhost:8000/v1"`.
   `{"dataset_id", "prompt_id", "versions": [1, 2], "models": [...]}`; results at
   `GET /api/control/evals/runs/{id}` (accuracy, pass rate, p50/p95, ₹) and in the UI at `/admin/prompts`.
   Runs advance via `/internal/evals/tick` (cron), while being viewed, or `scripts/run_evals.py` locally.
+
+## Reference refund agent
+
+- `uv run python scripts/setup_agent.py` once: creates the `support` team, appends `AGENT_API_KEY` to `.env`,
+  registers the `refund-agent` prompt, seeds the mock orders (re-seed: `--reset-data-only`).
+- Chat UI at `/agent` (demo scenario buttons); API `POST /agent/api/chat {"message", "conversation_id"?}`.
+- It uses only the gateway (OpenAI SDK, support team key). Every model call carries
+  `X-Tomato-Session: agent:<conversation>`; each reply links to `/admin?session=...` with its traces.
+- Money is decided in code: `request_refund` applies the policy and executes it atomically; a reply that claims
+  a refund no tool made is sent back to the model.
 
 ## Observability
 
