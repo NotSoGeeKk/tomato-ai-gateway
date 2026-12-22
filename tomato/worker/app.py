@@ -57,3 +57,12 @@ async def evals_tick(max_seconds: float = 40.0, run_id: str | None = None) -> di
     from tomato.evals.runner import tick
 
     return await tick(max_seconds=min(max(max_seconds, 1.0), 250.0), run_id=run_id)
+
+
+@app.api_route(
+    "/internal/shadow/tick", methods=["GET", "POST"], dependencies=[Depends(require_worker_secret)]
+)
+async def shadow_tick(max_seconds: float = 40.0) -> dict:
+    from tomato.shadow.shadow import tick
+
+    return await tick(max_seconds=min(max(max_seconds, 1.0), 250.0))

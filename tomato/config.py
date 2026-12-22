@@ -137,6 +137,13 @@ class Settings(BaseSettings):
     bg_trace_drain_every_s: float = 5.0
     bg_eval_tick_every_s: float = 10.0
     bg_cache_sweep_every_s: float = 600.0
+    bg_shadow_every_s: float = 10.0
+
+    # Shadow traffic (G3): sampled requests replayed against a candidate model
+    shadow_stream: str = "tomato:shadow"
+    shadow_stream_maxlen: int = 1000
+    shadow_default_judge: str = "groq/openai/gpt-oss-120b"
+    shadow_candidate_timeout_s: float = 60.0
 
     @field_validator(
         "mock_providers", "openrouter_ignore_hosts", "guardrail_classifier_models", mode="before"

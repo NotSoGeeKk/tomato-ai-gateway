@@ -44,6 +44,7 @@ from tomato.observability.trace import TraceContext, emit
 from tomato.prompts import registry as prompt_registry
 from tomato.providers import ProviderError, available_models, registry
 from tomato.providers.openai_compat import estimated_usage
+from tomato.shadow import shadow
 from tomato.tokens import estimate_prompt_tokens
 
 CHAOS_HEADER = "x-tomato-chaos"
@@ -244,6 +245,18 @@ async def handle_chat(
                 ctx.cost_inr,
             ),
         )
+        _defer_shadow(
+            ctx,
+            principal,
+            body,
+            model,
+            redacted_msg.get("content"),
+            [
+                {"name": tc["function"]["name"], "arguments": tc["function"]["arguments"]}
+                for tc in redacted_msg.get("tool_calls") or []
+            ],
+            bool(chaos),
+        )
         if restore:
             pii.restore_completion(result, redactor)
         result["model"] = model.id
@@ -272,11 +285,42 @@ async def handle_chat(
                 cache_plan, principal, message, finish, model.id, ctx.usage, ctx.cost_inr
             ),
         )
+        if not tool_calls:  # streamed tool-call arguments arrive in fragments: not compared
+            _defer_shadow(ctx, principal, body, model, text, [], bool(chaos))
 
     return StreamingResponse(
         _relay(ctx, first, upstream, model, include_usage, body, restorer, store_streamed),
         media_type="text/event-stream",
         headers=headers,
+    )
+
+
+def _defer_shadow(
+    ctx: TraceContext,
+    principal: Principal,
+    body: dict[str, Any],
+    model: ModelSpec,
+    content: str | None,
+    tool_calls: list[dict],
+    chaos: bool,
+) -> None:
+    """After the response: maybe replay this (redacted) request against a candidate."""
+    ctx.defer(
+        "shadow_enqueue",
+        lambda: shadow.maybe_enqueue(
+            team_id=principal.team_id,
+            request_id=ctx.request_id,
+            body=body,
+            served=model,
+            content=content,
+            tool_calls=tool_calls,
+            latency_ms=ctx.provider_wait * 1000,
+            cost_inr=ctx.cost_inr,
+            tokens=(ctx.usage or {}).get("total_tokens"),
+            session=ctx.session_id,
+            chaos=chaos,
+            prompt_preview=ctx.metadata.get("request_preview", ""),
+        ),
     )
 
 

@@ -155,6 +155,37 @@ TOMATO_ENV_FILE=.env.production.local uv run python scripts/load_test.py \
     --ttft-ms 300 --token-delay-ms 20
 ```
 
+## Shadow traffic (G3)
+
+Test a candidate model on real traffic without users ever seeing its answers. Create a shadow test at
+`/admin/shadow` (or `POST /api/control/shadow {team_id|null, candidate_model, sample_rate, judge_rate,
+judge_model?, max_daily}`).
+
+- **Sampling happens after the user has their answer** (a post-response hook), so it adds nothing to
+  latency and a shadow failure can never affect the response. The request is stored PII-redacted; the
+  candidate only ever sees placeholders.
+- **Never shadowed:** chaos requests, eval runs, cache hits, `n > 1`, and requests the candidate already
+  served. A daily cap per test bounds what it costs; shadow calls are billed to the platform, not the team.
+- **Replay:** a Redis stream with a consumer group, drained by the background worker every 10 s (and by
+  the cron). The candidate is called directly, bypassing routing, budgets and the cache.
+- **Comparison per request:** embedding similarity of the two answers, latency, cost, tokens, tool-call
+  agreement (same tools with the same arguments), JSON validity when JSON was requested, and for a
+  `judge_rate` sample a pairwise LLM judge that sees the two answers in random order.
+- **Report** (`GET /api/control/shadow/{id}/report`): a one-line verdict, cost ratio, p50/p95 latency,
+  similarity mean and p10, judge win rates, and the biggest disagreements to read by hand.
+
+Live run (local, real providers, 8 support questions including Hindi):
+
+| | Primary (`groq/openai/gpt-oss-20b`) | Candidate (`gemini/gemini-3.5-flash-lite`) |
+|---|---|---|
+| Latency p50 / p95 | 644 ms / 2.02 s | 2.88 s / 11.91 s |
+| Cost | ₹0.013 | ₹0.066 (5.05×) |
+| Judge wins | 25% | 50% (ties 25%) |
+| Valid JSON / tool agreement | 100% | 100% / 100% |
+
+Answer similarity averaged 0.88 (worst 10%: 0.80). The candidate was preferred more often but is slower
+and five times the price, so it stays a shadow.
+
 ## Observability
 
 - Every chat request emits a trace after its last byte; `X-Tomato-Session: <id>` groups an agent run.

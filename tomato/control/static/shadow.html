@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shadow Tests</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f5f2; --surface-1: #fcfcfb; --surface-2: #f1f0ec; --line: #e3e1dc; --hover: rgba(0,0,0,.04);
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --accent: #2a78d6; --accent-ink: #fff; --series-1: #2a78d6; --series-2: #eb6834;
+    --good: #0ca30c; --warning: #fab219; --critical: #d03b3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --bg: #121211; --surface-1: #1a1a19; --surface-2: #222220; --line: #2e2e2b; --hover: rgba(255,255,255,.05);
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e86; --accent: #3987e5;
+      --series-1: #3987e5; --series-2: #d95926;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121211; --surface-1: #1a1a19; --surface-2: #222220; --line: #2e2e2b; --hover: rgba(255,255,255,.05);
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e86; --accent: #3987e5;
+    --series-1: #3987e5; --series-2: #d95926;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text-primary); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 20px 16px 48px; }
+  nav.top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 16px; }
+  nav.top b { font-size: 16px; margin-right: 8px; }
+  nav.top a { color: var(--text-secondary); text-decoration: none; padding: 5px 10px; border-radius: 8px; }
+  nav.top a[aria-current="page"] { background: var(--surface-1); border: 1px solid var(--line); color: var(--text-primary); }
+  nav.top form { margin: 0 0 0 auto; }
+  nav.top .navbtn { border: 1px solid var(--line); background: var(--surface-1); color: var(--text-primary); border-radius: 8px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+  .card { background: var(--surface-1); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .card + .card { margin-top: 14px; }
+  .card h2 { font-size: 14px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  .card h2 .spacer { flex: 1; }
+  .muted { color: var(--text-muted); font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .btn { border: 1px solid var(--line); background: var(--surface-1); color: var(--text-primary); border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn.small { padding: 3px 9px; font-size: 12px; }
+  input, select { border: 1px solid var(--line); background: var(--surface-1); color: var(--text-primary); border-radius: 8px; padding: 6px 9px; font: inherit; min-width: 0; }
+  .form { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px 14px; margin-bottom: 10px; }
+  .form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: top; }
+  th { color: var(--text-secondary); font-weight: 500; font-size: 12px; }
+  td.num, th.num { text-align: right; }
+  tbody tr.click { cursor: pointer; }
+  tbody tr.click:hover, tbody tr[aria-current="true"] { background: var(--hover); }
+  .scroll { overflow-x: auto; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--text-secondary); }
+  .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin: 10px 0; }
+  .kpi { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .kpi .label { color: var(--text-secondary); font-size: 12px; }
+  .kpi .value { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .kpi .sub { color: var(--text-muted); font-size: 12px; }
+  .pair { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: center; font-size: 12px; margin-top: 6px; }
+  .pair .bar { height: 7px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+  .pair .bar span { display: block; height: 100%; border-radius: 4px; }
+  .verdict { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; font-size: 14px; }
+  .status { font-size: 12px; color: var(--text-muted); min-height: 18px; margin-top: 6px; }
+  .status.err { color: var(--critical); }
+  .empty { color: var(--text-muted); font-size: 13px; padding: 12px 0; }
+  .clip { max-width: 360px; white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="top" aria-label="Admin">
+    <b>Tomato AI Gateway</b>
+    <a href="/admin">Dashboard</a>
+    <a href="/admin/teams">Teams &amp; keys</a>
+    <a href="/admin/prompts">Prompts &amp; evals</a>
+    <a href="/admin/shadow" aria-current="page">Shadow tests</a>
+    <form method="post" action="/admin/logout"><button class="navbtn">Sign out</button></form>
+  </nav>
+
+  <div class="card">
+    <h2>Shadow tests <span class="spacer"></span><button class="btn small primary" id="new">New shadow test</button></h2>
+    <div class="muted" style="margin-bottom:10px">A sample of real (PII-redacted) requests is replayed against a candidate model after the user has their answer. The two answers are compared on meaning, cost, latency, tool calls and a pairwise judge. Shadow calls are billed to the platform, not to teams.</div>
+    <div id="form" hidden>
+      <div class="form">
+        <label>Team <select id="f-team"><option value="">All teams</option></select></label>
+        <label>Candidate model <select id="f-model"></select></label>
+        <label>Sample rate (0–1) <input id="f-rate" type="number" min="0.001" max="1" step="0.01" value="0.1"></label>
+        <label>Judge rate (0–1) <input id="f-judge" type="number" min="0" max="1" step="0.05" value="0.3"></label>
+        <label>Daily cap <input id="f-cap" type="number" min="1" value="200"></label>
+        <label>Note <input id="f-note" maxlength="200" placeholder="why we're testing this"></label>
+      </div>
+      <button class="btn primary" id="create">Start shadowing</button> <button class="btn" id="cancel">Cancel</button>
+      <div class="status" id="form-status"></div>
+    </div>
+    <div class="scroll" id="configs"><div class="empty">Loading…</div></div>
+  </div>
+
+  <div id="report"></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct = (v) => v == null ? "—" : (v * 100).toFixed(0) + "%";
+const ms = (v) => v == null ? "—" : v >= 1000 ? (v / 1000).toFixed(2) + " s" : Math.round(v) + " ms";
+const inr = (v) => v == null ? "—" : "₹" + (v === 0 ? "0" : v < 1 ? String(Number(v.toPrecision(3))) : v.toFixed(2));
+let open = null, timer = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
+  if (r.status === 401) { location.href = "/admin/login"; throw new Error("auth"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error?.message || r.statusText);
+  return data;
+}
+
+async function loadConfigs() {
+  const { data } = await api("/api/control/shadow");
+  $("configs").innerHTML = data.length ? `<table><thead><tr><th>Team</th><th>Candidate</th><th class="num">Sample</th><th class="num">Judge</th><th class="num">Daily cap</th><th class="num">Compared</th><th>Status</th><th></th></tr></thead><tbody>${
+    data.map(c => `<tr class="click" data-open="${esc(c.id)}" aria-current="${open === c.id}">
+      <td>${esc(c.team_name)}</td><td class="mono">${esc(c.candidate_model)}</td>
+      <td class="num">${pct(c.sample_rate)}</td><td class="num">${pct(c.judge_rate)}</td><td class="num">${c.max_daily}</td>
+      <td class="num">${c.results}</td>
+      <td><span class="pill" style="--c:${c.enabled ? "var(--good)" : "var(--text-muted)"}"><span class="dot"></span>${c.enabled ? "shadowing" : "paused"}</span></td>
+      <td><button class="btn small" data-toggle="${esc(c.id)}" data-enabled="${c.enabled}">${c.enabled ? "Pause" : "Resume"}</button></td></tr>`).join("")
+  }</tbody></table>` : '<div class="empty">No shadow tests yet.</div>';
+}
+
+function pair(label, a, b, fmt) {
+  const max = Math.max(a || 0, b || 0) || 1;
+  const row = (name, v, c) => `<span>${name}</span><span class="bar"><span style="width:${((v || 0) / max * 100).toFixed(1)}%;background:${c}"></span></span><span>${esc(fmt(v))}</span>`;
+  return `<div class="kpi"><div class="label">${esc(label)}</div><div class="pair">${row("primary", a, "var(--series-1)")}${row("candidate", b, "var(--series-2)")}</div></div>`;
+}
+
+function verdict(r) {
+  if (!r.compared) return "No comparisons yet. Send traffic to the team, or wait for the background job (every 10 s).";
+  const parts = [];
+  const cost = r.cost_inr.candidate_vs_primary;
+  if (cost != null) parts.push(`the candidate costs <b>${cost.toFixed(2)}×</b> the primary`);
+  const lp = r.latency_ms.primary_p50, lc = r.latency_ms.candidate_p50;
+  if (lp && lc) parts.push(`its median latency is <b>${lc < lp ? Math.round((1 - lc / lp) * 100) + "% faster" : Math.round((lc / lp - 1) * 100) + "% slower"}</b>`);
+  if (r.similarity.mean != null) parts.push(`answers mean the same thing on average (similarity <b>${r.similarity.mean.toFixed(2)}</b>)`);
+  if (r.judge.n) parts.push(`the judge prefers the candidate in <b>${pct(r.judge.candidate_wins)}</b>, the primary in <b>${pct(r.judge.primary_wins)}</b> (ties ${pct(r.judge.ties)}, n=${r.judge.n})`);
+  if (r.tool_agreement.n) parts.push(`tool calls agree in <b>${pct(r.tool_agreement.rate)}</b>`);
+  return `Over ${r.compared} replayed request${r.compared === 1 ? "" : "s"}: ` + parts.join("; ") + "." + (r.candidate_errors ? ` <span style="color:var(--critical)">${r.candidate_errors} candidate call(s) failed.</span>` : "");
+}
+
+async function openReport(id) {
+  open = id;
+  clearTimeout(timer);
+  const r = await api(`/api/control/shadow/${id}/report`);  // also works through queued jobs
+  await loadConfigs();
+  $("report").innerHTML = `<div class="card">
+    <h2>${esc(r.config.candidate_model)} vs ${esc(r.primary_models.join(", ") || "primary")} <span class="spacer"></span><span class="muted">auto-refreshes</span></h2>
+    <div class="verdict">${verdict(r)}</div>
+    <div class="kpis">
+      <div class="kpi"><div class="label">Compared</div><div class="value">${r.compared}</div><div class="sub">${r.candidate_errors} candidate error(s)</div></div>
+      <div class="kpi"><div class="label">Answer similarity</div><div class="value">${r.similarity.mean == null ? "—" : r.similarity.mean.toFixed(2)}</div><div class="sub">worst 10%: ${r.similarity.p10 ?? "—"} · n=${r.similarity.n}</div></div>
+      <div class="kpi"><div class="label">Judge (candidate / primary / tie)</div><div class="value">${pct(r.judge.candidate_wins)} / ${pct(r.judge.primary_wins)}</div><div class="sub">ties ${pct(r.judge.ties)} · n=${r.judge.n}</div></div>
+      <div class="kpi"><div class="label">Tool-call agreement</div><div class="value">${pct(r.tool_agreement.rate)}</div><div class="sub">n=${r.tool_agreement.n}</div></div>
+      ${pair("Latency p50", r.latency_ms.primary_p50, r.latency_ms.candidate_p50, ms)}
+      ${pair("Latency p95", r.latency_ms.primary_p95, r.latency_ms.candidate_p95, ms)}
+      ${pair("Cost (total)", r.cost_inr.primary_total, r.cost_inr.candidate_total, inr)}
+      ${r.json_valid.n ? pair("Valid JSON", r.json_valid.primary, r.json_valid.candidate, pct) : ""}
+    </div>
+    <h2 style="margin-top:8px">Biggest disagreements</h2>
+    ${r.biggest_disagreements.length ? `<div class="scroll"><table><thead><tr><th class="num">Similarity</th><th>Prompt</th><th>Primary</th><th>Candidate</th><th>Judge</th></tr></thead><tbody>${
+      r.biggest_disagreements.map(d => `<tr><td class="num">${d.similarity}</td><td class="clip">${esc(d.prompt)}</td>
+        <td class="clip">${esc(d.primary)}</td><td class="clip">${esc(d.candidate)}</td>
+        <td class="clip">${esc(d.judge || "—")}${d.judge_reason ? `<div class="muted">${esc(d.judge_reason)}</div>` : ""}</td></tr>`).join("")
+    }</tbody></table></div>` : '<div class="empty">None yet.</div>'}
+    ${r.recent_errors.length ? `<div class="muted" style="margin-top:8px">Recent candidate errors: ${r.recent_errors.map(esc).join(" · ")}</div>` : ""}
+  </div>`;
+  if (r.config.enabled) timer = setTimeout(() => open === id && openReport(id), 10000);
+}
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (b?.dataset.toggle) {
+    e.stopPropagation();
+    await api(`/api/control/shadow/${b.dataset.toggle}`, { method: "PATCH", body: JSON.stringify({ enabled: b.dataset.enabled !== "true" }) });
+    return open ? openReport(open) : loadConfigs();
+  }
+  if (b?.id === "new") { $("form").hidden = false; return; }
+  if (b?.id === "cancel") { $("form").hidden = true; return; }
+  if (b?.id === "create") {
+    try {
+      const r = await api("/api/control/shadow", { method: "POST", body: JSON.stringify({
+        team_id: $("f-team").value || null, candidate_model: $("f-model").value,
+        sample_rate: Number($("f-rate").value), judge_rate: Number($("f-judge").value),
+        max_daily: Number($("f-cap").value), note: $("f-note").value }) });
+      $("form").hidden = true;
+      return openReport(r.id);
+    } catch (err) { $("form-status").textContent = "Couldn't start: " + err.message; $("form-status").className = "status err"; return; }
+  }
+  const row = e.target.closest("[data-open]");
+  if (row) openReport(row.dataset.open);
+});
+
+(async () => {
+  try {
+    const [m, t] = await Promise.all([api("/api/control/models"), api("/api/control/teams?limit=200")]);
+    $("f-model").innerHTML = m.data.map(x => `<option>${esc(x.id)}</option>`).join("");
+    $("f-team").innerHTML = '<option value="">All teams</option>' + t.data.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
+    await loadConfigs();
+  } catch (e) { if (e.message !== "auth") $("configs").textContent = "Couldn't load: " + e.message; }
+})();
+</script>
+</body>
+</html>

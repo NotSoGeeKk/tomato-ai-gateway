@@ -71,7 +71,13 @@
 - [x] **G1** admin UI: /admin/teams (team list with spend vs budget, create team + first key shown once, budgets /
   period / policy / blocked topics / cache settings, keys: create (shown once) / RPM / revoke, team + global routes,
   circuit breakers with reset); shared nav across /admin, /admin/teams, /admin/prompts
-- [ ] **Bonus** MCP server, Hindi PII, A/B routing, shadow traffic (G3)
+- [x] **G3** shadow traffic: per-team (or global) config with sample rate, judge rate, daily cap, pause.
+  After the response is sent, the redacted request is queued (Redis stream, consumer group) and replayed
+  against the candidate by the background worker; compared on cosine similarity, latency, cost, tool-call
+  agreement, JSON validity and a pairwise LLM judge (random A/B order). Never shadowed: chaos, eval runs,
+  cache hits, n>1, requests the candidate already served. Report at /admin/shadow. Live (local, gpt-oss-20b
+  vs gemini-3.5-flash-lite, n=8): candidate 5.05x cost, p50 2.88 s vs 644 ms, similarity 0.88, judge 50/25/25
+- [ ] **Bonus** MCP server, Hindi PII, A/B routing
 
 ## Walkthrough answers (keep updated)
 - **Hot path ends** when `[DONE]` is flushed; usage settle + trace XADD are fire-and-forget after.

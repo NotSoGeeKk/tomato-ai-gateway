@@ -59,6 +59,13 @@ async def admin_teams(request: Request) -> Response:
     return _page("teams.html")
 
 
+@app.get("/admin/shadow", include_in_schema=False)
+async def admin_shadow(request: Request) -> Response:
+    if not is_admin(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    return _page("shadow.html")
+
+
 @app.get("/admin/prompts", include_in_schema=False)
 async def admin_prompts(request: Request) -> Response:
     if not is_admin(request):
@@ -806,3 +813,123 @@ async def models_list() -> dict:
             for m in available_models()
         ]
     }
+
+
+# --- shadow traffic (G3) ---------------------------------------------------------------------
+
+
+class ShadowCreate(BaseModel):
+    team_id: str | None = Field(default=None, pattern=UUID)  # None = every team
+    candidate_model: str
+    sample_rate: float = Field(gt=0, le=1)
+    judge_rate: float = Field(default=0.2, ge=0, le=1)
+    judge_model: str | None = None
+    max_daily: int = Field(default=200, gt=0, le=100_000)
+    note: str = ""
+
+
+class ShadowPatch(BaseModel):
+    enabled: bool | None = None
+    sample_rate: float | None = Field(default=None, gt=0, le=1)
+    judge_rate: float | None = Field(default=None, ge=0, le=1)
+    max_daily: int | None = Field(default=None, gt=0, le=100_000)
+
+
+def _known_model(model_id: str | None, field: str) -> None:
+    if model_id is None:
+        return
+    known = {m.id for m in REAL_MODELS} | {m.id for p in registry().values() for m in p.models}
+    if model_id not in known:
+        raise APIError(
+            400, f"Unknown model '{model_id}'.", "invalid_request_error", "unknown_model", field
+        )
+
+
+@app.get("/api/control/shadow", dependencies=admin)
+async def shadow_list() -> dict:
+    pool = await pg_pool.get()
+    rows = await pool.fetch(
+        """
+        select c.*, t.name as team_name,
+               (select count(*) from shadow_results r where r.config_id = c.id) as results
+        from shadow_configs c left join teams t on t.id = c.team_id
+        order by c.created_at desc
+        """
+    )
+    return {
+        "data": [
+            {
+                "id": str(r["id"]),
+                "team_id": str(r["team_id"]) if r["team_id"] else None,
+                "team_name": r["team_name"] or "all teams",
+                "candidate_model": r["candidate_model"],
+                "sample_rate": round(float(r["sample_rate"]), 4),
+                "judge_rate": round(float(r["judge_rate"]), 4),
+                "judge_model": r["judge_model"],
+                "max_daily": r["max_daily"],
+                "enabled": r["enabled"],
+                "note": r["note"],
+                "results": r["results"],
+                "created_at": r["created_at"].isoformat(),
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.post("/api/control/shadow", dependencies=admin)
+async def shadow_create(body: ShadowCreate) -> dict:
+    from tomato.shadow.shadow import clear_cache
+
+    _known_model(body.candidate_model, "candidate_model")
+    _known_model(body.judge_model, "judge_model")
+    pool = await pg_pool.get()
+    if body.team_id:
+        await _team_row(body.team_id)
+    cid = await pool.fetchval(
+        "insert into shadow_configs (team_id, candidate_model, sample_rate, judge_rate,"
+        " judge_model, max_daily, note) values ($1::uuid, $2, $3, $4, $5, $6, $7) returning id",
+        body.team_id,
+        body.candidate_model,
+        body.sample_rate,
+        body.judge_rate,
+        body.judge_model,
+        body.max_daily,
+        body.note,
+    )
+    clear_cache()
+    return {"id": str(cid), "live_within_s": 15}
+
+
+@app.patch("/api/control/shadow/{config_id}", dependencies=admin)
+async def shadow_patch(body: ShadowPatch, config_id: str = Path_(pattern=UUID)) -> dict:
+    from tomato.shadow.shadow import clear_cache
+
+    changes = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
+    pool = await pg_pool.get()
+    if changes:
+        cols = list(changes)
+        sets = ", ".join(f"{c} = ${i + 2}" for i, c in enumerate(cols))
+        done = await pool.fetchval(
+            f"update shadow_configs set {sets} where id = $1::uuid returning id",
+            config_id,
+            *[changes[c] for c in cols],
+        )
+        if done is None:
+            raise APIError(404, "Shadow config not found.", "not_found_error")
+        clear_cache()
+    return {"id": config_id, "updated": list(changes), "live_within_s": 15}
+
+
+@app.get("/api/control/shadow/{config_id}/report", dependencies=admin)
+async def shadow_report(config_id: str = Path_(pattern=UUID), advance: bool = True) -> dict:
+    """Comparison report. Viewing it also works through queued shadow jobs (bounded), so a
+    watched comparison makes progress without a background worker."""
+    from tomato.shadow.shadow import report, tick
+
+    if advance:
+        await tick(max_seconds=8.0)
+    data = await report(config_id)
+    if not data:
+        raise APIError(404, "Shadow config not found.", "not_found_error")
+    return data

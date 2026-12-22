@@ -40,3 +40,7 @@ jobs:
           curl --fail-with-body -sS -X POST \
             -H "Authorization: Bearer $WORKER_SECRET" \
             "$TOMATO_URL/internal/evals/tick?max_seconds=50"
+          echo
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer $WORKER_SECRET" \
+            "$TOMATO_URL/internal/shadow/tick?max_seconds=50"

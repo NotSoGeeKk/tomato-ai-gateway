@@ -66,6 +66,12 @@ async def _evals() -> None:
     await tick(max_seconds=8.0)
 
 
+async def _shadow() -> None:
+    from tomato.shadow.shadow import tick
+
+    await tick(max_seconds=8.0)
+
+
 async def _sweep() -> None:
     from tomato.cache.semantic import sweep_expired
 
@@ -78,6 +84,7 @@ def jobs() -> list[tuple[str, float, Callable[[], Awaitable[None]]]]:
         ("trace-drain", s.bg_trace_drain_every_s, _drain),
         ("eval-tick", s.bg_eval_tick_every_s, _evals),
         ("cache-sweep", s.bg_cache_sweep_every_s, _sweep),
+        ("shadow", s.bg_shadow_every_s, _shadow),
     ]
 
 
