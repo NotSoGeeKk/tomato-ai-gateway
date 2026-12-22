@@ -47,10 +47,19 @@ def registry() -> dict[str, Provider]:
     return providers
 
 
+def _hidden(provider: str) -> bool:
+    s = get_settings()
+    return s.mock_pinned_only and provider in s.mock_providers
+
+
 def provider_names() -> list[str]:
-    """Names accepted by the X-Tomato-Chaos header."""
-    return list(registry())
+    """Names accepted by the X-Tomato-Chaos header (pinned-only mocks excluded)."""
+    return [n for n in registry() if not _hidden(n)]
 
 
-def available_models() -> list[ModelSpec]:
-    return [m for p in registry().values() for m in p.models]
+def available_models(pinned: str | None = None) -> list[ModelSpec]:
+    """Models routing may use. A pinned-only mock is included only when the request named
+    that exact model id."""
+    return [
+        m for p in registry().values() for m in p.models if not _hidden(p.name) or m.id == pinned
+    ]

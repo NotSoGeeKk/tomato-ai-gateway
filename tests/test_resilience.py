@@ -413,3 +413,15 @@ async def test_breaker_endpoints(control):
     assert (await control.post("/api/control/breakers/reset", headers=ADMIN)).status_code == 200
     data = (await control.get("/api/control/breakers", headers=ADMIN)).json()["data"]
     assert data["mock-a"]["state"] == "closed"
+
+
+async def test_pinned_only_mock_is_invisible_unless_named(gateway, auth, monkeypatch):
+    from tomato.providers import available_models, provider_names
+
+    monkeypatch.setattr(get_settings(), "mock_pinned_only", True)
+    assert provider_names() == [] and available_models() == []  # no real keys in tests
+    r = await post(gateway, auth, body("mock-a/mock-1"))  # named explicitly: served
+    assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-a"
+    r = await post(gateway, auth, body("auto"))  # never picked by routing
+    assert r.status_code == 503
+    assert (await gateway.get("/api/eval/providers")).json() == {"providers": []}

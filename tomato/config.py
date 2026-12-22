@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     # Infrastructure
     database_url: str = "postgresql://tomato@localhost:5433/tomato"
     redis_url: str = "redis://localhost:6379/1"
+    # Below the Redis host's connection cap (Render free Key Value: 50); a burst waits
+    # briefly for a free connection instead of failing.
+    redis_max_connections: int = 40
 
     # Providers: a provider is enabled when its key is set.
     groq_api_key: str | None = None
@@ -30,6 +33,9 @@ class Settings(BaseSettings):
     mock_providers: Annotated[list[str], NoDecode] = []
     mock_latency_ms: int = 50
     mock_token_delay_ms: int = 5
+    # Production load tests: mocks answer only requests that name them explicitly; they stay
+    # out of "auto" routing, /api/eval/providers (chaos tests) and /v1/models.
+    mock_pinned_only: bool = False
 
     # Grader test hooks
     enable_eval_hooks: bool = False

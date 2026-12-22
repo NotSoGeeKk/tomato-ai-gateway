@@ -36,6 +36,12 @@ services:
         value: "true"
       - key: ENABLE_EVAL_HOOKS
         value: "true"
+      # G2 load tests: a mock provider reachable only as model "loadtest/mock-1"; never
+      # used by routing, and hidden from /api/eval/providers and /v1/models.
+      - key: MOCK_PROVIDERS
+        value: loadtest
+      - key: MOCK_PINNED_ONLY
+        value: "true"
       # 25 MB Key Value: keep the trace queue small (drained every 5 s anyway).
       - key: TRACE_STREAM_MAXLEN
         value: "5000"

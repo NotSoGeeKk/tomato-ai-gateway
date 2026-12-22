@@ -151,7 +151,7 @@ async def handle_chat(
             ctx, principal, hit, redactor if restore else None, stream_out, include_usage
         )
 
-    models = available_models()
+    models = available_models(pinned=requested)
     resolution = await resolve(requested, request.headers.get(ROUTE_HEADER), principal, models)
     ctx.routing_policy = resolution.policy
     if resolution.route:

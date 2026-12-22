@@ -61,13 +61,17 @@ async def _make_pool() -> asyncpg.Pool:
 
 
 async def _make_redis() -> aioredis.Redis:
-    return aioredis.from_url(
-        get_settings().redis_url,
+    s = get_settings()
+    pool = aioredis.BlockingConnectionPool.from_url(
+        s.redis_url,
+        max_connections=s.redis_max_connections,
+        timeout=2,  # wait up to 2 s for a free connection under a burst
         decode_responses=True,
         socket_timeout=2,
         socket_connect_timeout=2,
         health_check_interval=30,
     )
+    return aioredis.Redis(connection_pool=pool)
 
 
 async def _make_http() -> httpx.AsyncClient:
