@@ -62,8 +62,8 @@ class TraceContext:
     metadata: dict[str, Any] = field(default_factory=dict)
     # extra headers for the response (rate-limit info)
     response_headers: dict[str, str] = field(default_factory=dict)
-    # work deferred until the response is sent (breaker success records, latency stats)
-    after_response: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
+    # work deferred until the response is sent: (name, coroutine factory). See defer().
+    after_response: list[tuple[str, Callable[[], Awaitable[Any]]]] = field(default_factory=list)
     # timing
     provider_wait: float = 0.0
     first_byte_at: float | None = None
@@ -81,6 +81,10 @@ class TraceContext:
             endpoint=endpoint,
             session_id=session[:200] if session else None,
         )
+
+    def defer(self, name: str, fn: Callable[[], Awaitable[Any]]) -> None:
+        """Run fn after the response is sent (budget settle, breaker record, cache store...)."""
+        self.after_response.append((name, fn))
 
     @contextmanager
     def provider_timer(self) -> Iterator[None]:
@@ -201,11 +205,23 @@ async def emit(ctx: TraceContext) -> bool:
     TRACE_EMIT_TIMEOUT_MS)."""
     global dropped_traces
     ctx.finish()
-    for hook in ctx.after_response:
+    # The hooks are independent (budget settle, breaker record, cache store, hit counter),
+    # so they run concurrently: one slow call can't delay the others. Their durations go
+    # into the trace (post_response_ms), which shows what happens after the hot path.
+    timings: dict[str, float] = {}
+
+    async def run(name: str, fn: Callable[[], Awaitable[Any]]) -> None:
+        started = time.perf_counter()
         try:
-            await hook()
+            await fn()
         except Exception as e:  # noqa: BLE001
-            log.warning("post-response hook failed (%s): %s", ctx.request_id, type(e).__name__)
+            log.warning("post-response %s failed (%s): %s", name, ctx.request_id, type(e).__name__)
+        finally:
+            timings[name] = round((time.perf_counter() - started) * 1000, 1)
+
+    if ctx.after_response:
+        await asyncio.gather(*(run(name, fn) for name, fn in ctx.after_response))
+        ctx.metadata["post_response_ms"] = timings
     s = get_settings()
     try:
         record = json.dumps(ctx.to_record(), separators=(",", ":"), default=str)

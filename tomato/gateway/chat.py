@@ -185,10 +185,11 @@ async def handle_chat(
         chain[0].cost_inr(prompt_est, completion_est),
         prompt_est + completion_est,
     )
-    ctx.after_response.append(
+    ctx.defer(
+        "budget_settle",
         lambda: limits.settle(
             reservation, ctx.cost_inr, int((ctx.usage or {}).get("total_tokens") or 0)
-        )
+        ),
     )
     providers = registry()
 
@@ -231,7 +232,8 @@ async def handle_chat(
         ctx.metadata["response_preview"] = _preview(_reply_text(result))  # still redacted
         first_choice = result["choices"][0]
         redacted_msg = json.loads(json.dumps(first_choice["message"]))  # before PII restore
-        ctx.after_response.append(
+        ctx.defer(
+            "cache_store",
             lambda: semantic_cache.store(
                 cache_plan,
                 principal,
@@ -240,7 +242,7 @@ async def handle_chat(
                 model.id,
                 ctx.usage,
                 ctx.cost_inr,
-            )
+            ),
         )
         if restore:
             pii.restore_completion(result, redactor)
@@ -264,10 +266,11 @@ async def handle_chat(
 
     def store_streamed(text: str, finish: str | None, tool_calls: bool) -> None:
         message = {"role": "assistant", "content": text, "tool_calls": tool_calls or None}
-        ctx.after_response.append(
+        ctx.defer(
+            "cache_store",
             lambda: semantic_cache.store(
                 cache_plan, principal, message, finish, model.id, ctx.usage, ctx.cost_inr
-            )
+            ),
         )
 
     return StreamingResponse(
@@ -298,7 +301,7 @@ async def _cache_response(
     if s.cache_hit_charge_fraction <= 0:
         usage = {k: 0 for k in usage}
     reservation = await limits.reserve(principal, ctx.request_id, charge, usage["total_tokens"])
-    ctx.after_response.append(lambda: limits.settle(reservation, charge, usage["total_tokens"]))
+    ctx.defer("budget_settle", lambda: limits.settle(reservation, charge, usage["total_tokens"]))
 
     message = json.loads(json.dumps(hit.response["message"]))
     result = {
@@ -314,7 +317,7 @@ async def _cache_response(
     ctx.usage, ctx.cost_inr = dict(usage), charge
     ctx.metadata["cache"]["saved_inr"] = round(original_cost, 6)
     ctx.metadata["response_preview"] = _preview(message.get("content"))
-    ctx.after_response.append(lambda: semantic_cache.record_hit(hit.entry_id))
+    ctx.defer("cache_hit_count", lambda: semantic_cache.record_hit(hit.entry_id))
     if redactor is not None:
         pii.restore_completion(result, redactor)
     ctx.mark_first_byte()
@@ -548,7 +551,7 @@ async def _relay(
                         ) from None
         except ProviderError as e:
             ctx.stream_failed(e.message)
-            ctx.after_response.append(lambda: breaker.record(model.provider, False))
+            ctx.defer("breaker_record", lambda: breaker.record(model.provider, False))
             yield _sse(
                 {
                     "error": {

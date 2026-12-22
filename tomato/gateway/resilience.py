@@ -80,10 +80,11 @@ async def _try_provider(
                 async with asyncio.timeout(min(timeout_s, remaining)):
                     result = await invoke(model)
             latency_ms = (time.perf_counter() - started) * 1000
-            ctx.after_response.append(
+            ctx.defer(
+                "breaker_record",
                 lambda p=probe, ms=latency_ms: breaker.record(
                     model.provider, True, probe=p, model_id=model.id, latency_ms=ms
-                )
+                ),
             )
             return result, latency_ms
         except TimeoutError:

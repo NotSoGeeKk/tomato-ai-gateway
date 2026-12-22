@@ -310,3 +310,27 @@ async def test_trace_list_and_detail(control, gateway, auth):
     ).json()
     assert detail["session_id"] == session and isinstance(detail["attempts"], list)
     assert (await control.get("/api/control/traces/req_missing", headers=ADMIN)).status_code == 404
+
+
+async def test_post_response_hooks_run_concurrently_and_are_timed():
+    ctx = trace_mod.TraceContext(
+        request_id=f"req_{uuid.uuid4().hex}",
+        started=time.perf_counter(),
+        ts=time.time(),
+        endpoint="chat.completions",
+    )
+    done = {}
+
+    async def slow():
+        await asyncio.sleep(0.3)
+
+    async def fast():
+        done["fast_at"] = time.perf_counter()
+
+    ctx.defer("slow_one", slow)
+    ctx.defer("fast_one", fast)
+    started = time.perf_counter()
+    await trace_mod.emit(ctx)
+    assert done["fast_at"] - started < 0.1  # not stuck behind the slow hook
+    timings = ctx.metadata["post_response_ms"]
+    assert set(timings) == {"slow_one", "fast_one"} and timings["slow_one"] >= 290
