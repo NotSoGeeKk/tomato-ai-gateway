@@ -1,6 +1,7 @@
 """Gateway (data plane) service."""
 
 import logging
+import os
 import uuid
 
 from fastapi import Depends, FastAPI, Request
@@ -25,7 +26,9 @@ app.include_router(eval_hooks.router)
 
 @app.get("/healthz")
 async def healthz() -> dict:
-    return {"ok": True, "service": "gateway"}
+    # RENDER_GIT_COMMIT (Render) / VERCEL_GIT_COMMIT_SHA (Vercel): which build is live.
+    commit = os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("VERCEL_GIT_COMMIT_SHA")
+    return {"ok": True, "service": "gateway", "commit": commit[:7] if commit else None}
 
 
 @app.get("/v1/models")

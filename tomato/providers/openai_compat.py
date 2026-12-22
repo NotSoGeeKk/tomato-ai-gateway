@@ -286,6 +286,15 @@ class OpenAICompatProvider(Provider):
     def _transport_error(self, e: Exception) -> ProviderError:
         if isinstance(e, httpx.TimeoutException):
             return ProviderError(self.name, f"timeout ({type(e).__name__})", kind="timeout")
+        if isinstance(e, httpx.LocalProtocolError):
+            # The request could not even be built (e.g. an API key with illegal characters
+            # in the Authorization header): our configuration, not the network.
+            return ProviderError(
+                self.name,
+                f"request rejected locally ({e}); check this provider's API key",
+                kind="provider_config",
+                retryable=False,
+            )
         return ProviderError(self.name, f"connection error ({type(e).__name__})", kind="connection")
 
     # --- non-streaming -------------------------------------------------------------

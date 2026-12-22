@@ -138,6 +138,18 @@ class Settings(BaseSettings):
             return [p.strip() for p in v.split(",") if p.strip()]
         return v
 
+    @field_validator("*", mode="before")
+    @classmethod
+    def _trim(cls, v: object) -> object:
+        """Values pasted into a host's dashboard often carry a trailing newline, a space or
+        surrounding quotes. In an API key that makes the Authorization header illegal (seen
+        in production: every provider call failed before it was sent). Trim them all."""
+        if isinstance(v, str):
+            v = v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+                v = v[1:-1].strip()
+        return v
+
     @field_validator("groq_api_key", "openrouter_api_key", "gemini_api_key", mode="before")
     @classmethod
     def _blank_is_none(cls, v: object) -> object:

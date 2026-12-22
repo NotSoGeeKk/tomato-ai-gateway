@@ -46,3 +46,15 @@ def test_chain_pins_known_model_then_policy():
 def test_chain_filters_models_without_tools():
     chain = build_chain("auto", "cheapest", MODELS, needs_tools=True)
     assert "openrouter" not in {m.provider for m in chain}
+
+
+def test_settings_trim_pasted_whitespace_and_quotes(monkeypatch):
+    from tomato.config import Settings
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_value\n")
+    monkeypatch.setenv("ADMIN_TOKEN", '  "admin-secret"  ')
+    monkeypatch.setenv("MOCK_PROVIDERS", " mock-x , mock-y \n")
+    s = Settings()
+    assert s.groq_api_key == "gsk_test_value"
+    assert s.admin_token == "admin-secret"
+    assert s.mock_providers == ["mock-x", "mock-y"]

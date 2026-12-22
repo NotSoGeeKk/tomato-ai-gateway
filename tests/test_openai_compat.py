@@ -327,3 +327,13 @@ def test_openrouter_registered_with_host_exclusions(monkeypatch):
     finally:
         monkeypatch.undo()
         registry.cache_clear()
+
+
+async def test_malformed_api_key_is_a_config_error_not_a_network_error():
+    def raise_local(request):
+        raise httpx.LocalProtocolError("Illegal header value b'Bearer k\\n'")
+
+    p = provider(raise_local)
+    with pytest.raises(ProviderError) as ei:
+        await p.complete(BODY, MODEL)
+    assert ei.value.kind == "provider_config" and "API key" in ei.value.message

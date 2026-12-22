@@ -272,6 +272,7 @@ def main() -> int:
         vals = []
         for _ in range(5):
             r = run.chat(state["key"], hi, **{"X-Tomato-Cache": "skip"})
+            assert r.status_code == 200, f"{r.status_code}"
             m = re.search(r"gateway;dur=([\d.]+)", r.headers.get("server-timing", ""))
             vals.append(float(m.group(1)))
         vals.sort()
