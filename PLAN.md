@@ -61,9 +61,10 @@
   escalate_to_human; identity-first + ownership checks; refund-claim guard; X-Tomato-Session per conversation,
   dashboard deep link. Live: 6 scenarios incl. Hindi + jailbreak all truthful; Groq 429s opened its breaker
   and the agent kept working on OpenRouter
-- [ ] **Deploy**: Render free web service + free Key Value in Singapore (Vercel and Upstash asked for a card),
-  Neon `orange-feather-44429449` (Singapore, migrated, pgvector 0.8.7); in-process background jobs;
-  `scripts/smoke_test.py <url>` (17 grader-style checks, 17/17 locally)
+- [x] **Deploy**: https://tomato-ai-gateway-onjx.onrender.com (Render free web service + free Key Value,
+  Singapore; Neon `orange-feather-44429449` Singapore, pgvector 0.8.7). Smoke test 17/17 on production,
+  gateway overhead 2-4 ms. GitHub Actions cron verified. Found in prod: pasted keys with trailing
+  newlines (settings now trimmed), flaky cache check (truncated replies are never cached, by design)
 - [ ] **G1** admin UI (Jinja + HTMX), **G2** load test (50 streams vs mock), README
 - [ ] **Bonus** MCP server, Hindi PII, A/B routing, shadow traffic (G3)
 

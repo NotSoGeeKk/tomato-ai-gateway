@@ -252,8 +252,11 @@ def main() -> int:
         return json.dumps(v)
 
     def cache():
+        # max_tokens high enough that reasoning models finish: truncated replies
+        # (finish_reason "length") are never cached, by design.
         body = {
-            **hi,
+            "model": "auto",
+            "max_tokens": 400,
             "messages": [
                 {
                     "role": "user",
@@ -261,7 +264,8 @@ def main() -> int:
                 }
             ],
         }
-        run.chat(state["key"], body)
+        first = run.chat(state["key"], body)
+        assert first.json()["choices"][0]["finish_reason"] == "stop", "first reply truncated"
         time.sleep(0.3)  # answers are stored right after the response is sent
         t = time.perf_counter()
         r = run.chat(state["key"], body)
