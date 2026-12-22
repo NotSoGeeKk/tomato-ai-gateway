@@ -61,8 +61,9 @@
   escalate_to_human; identity-first + ownership checks; refund-claim guard; X-Tomato-Session per conversation,
   dashboard deep link. Live: 6 scenarios incl. Hindi + jailbreak all truthful; Groq 429s opened its breaker
   and the agent kept working on OpenRouter
-- [ ] **Deploy**: Vercel + Neon (pgvector) + Upstash; `scripts/deploy_env.py` (env file, push to Vercel/GitHub),
-  `scripts/smoke_test.py <url>` (17 grader-style checks, 17/17 locally via `tomato.combined`)
+- [ ] **Deploy**: Render free web service + free Key Value in Singapore (Vercel and Upstash asked for a card),
+  Neon `orange-feather-44429449` (Singapore, migrated, pgvector 0.8.7); in-process background jobs;
+  `scripts/smoke_test.py <url>` (17 grader-style checks, 17/17 locally)
 - [ ] **G1** admin UI (Jinja + HTMX), **G2** load test (50 streams vs mock), README
 - [ ] **Bonus** MCP server, Hindi PII, A/B routing, shadow traffic (G3)
 

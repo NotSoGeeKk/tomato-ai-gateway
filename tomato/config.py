@@ -122,6 +122,13 @@ class Settings(BaseSettings):
     agent_prompt: str = "refund-agent"  # system prompt comes from the prompt registry
     agent_max_steps: int = 8
 
+    # Long-running hosts (Render): run the background work in-process instead of relying
+    # only on the cron. Serverless hosts (Vercel) leave this off and use the cron.
+    background_jobs: bool = False
+    bg_trace_drain_every_s: float = 5.0
+    bg_eval_tick_every_s: float = 10.0
+    bg_cache_sweep_every_s: float = 600.0
+
     @field_validator(
         "mock_providers", "openrouter_ignore_hosts", "guardrail_classifier_models", mode="before"
     )

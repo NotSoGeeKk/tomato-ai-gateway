@@ -16,16 +16,26 @@ uv run python scripts/migrate.py
 
 Docker alternative: `docker compose up -d` (see the comment in `docker-compose.yml`).
 
-## Deploy (Vercel + Neon + Upstash)
+## Deploy (Render + Neon)
+
+Production runs on Render's free plan in Singapore, next to the Neon database: one web service
+(`tomato.combined`: gateway, control plane, worker and refund agent behind one origin, plus the
+background jobs) and a free Key Value (Redis-compatible). See `render.yaml`.
 
 ```bash
 uv run python scripts/deploy_env.py init      # creates .env.production.local (gitignored)
-# paste DATABASE_URL (Neon pooled), DATABASE_URL_DIRECT (Neon direct), REDIS_URL (Upstash rediss://)
-uv run python scripts/deploy_env.py check
-uv run python scripts/smoke_test.py https://<app>.vercel.app   # grader-style end-to-end checks
+# Neon: `neon init --agent claude-code --org-id <org> --project-id <project> --no-config`, then move
+#       DATABASE_URL / DATABASE_URL_UNPOOLED into .env.production.local (DATABASE_URL_DIRECT)
+TOMATO_ENV_FILE=.env.production.local uv run python scripts/migrate.py "<direct url>"
+TOMATO_ENV_FILE=.env.production.local uv run python scripts/setup_agent.py
+# Render: New -> Blueprint -> this repo; paste the `sync: false` values from .env.production.local
+uv run python scripts/smoke_test.py https://<service>.onrender.com   # grader-style end-to-end checks
 ```
 
-Local single-process equivalent of the Vercel routing: `uv run uvicorn tomato.combined:app --port 8020`.
+The Vercel setup (`vercel.json`, `api/*.py`) still works for hosts that run each service as a
+serverless function; there the GitHub Actions cron does the background work.
+
+Local single-process equivalent: `uv run uvicorn tomato.combined:app --port 8020`.
 
 ## Try it
 

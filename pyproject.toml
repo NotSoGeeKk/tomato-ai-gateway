@@ -10,6 +10,7 @@ dependencies = [
     "openai>=3.74.1",
     "pydantic-settings>=2.16.4",
     "redis>=8.2.1",
+    "uvicorn[standard]>=0.58.0",
 ]
 
 [dependency-groups]
@@ -17,7 +18,6 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.8",
-    "uvicorn[standard]>=0.58.0",
 ]
 
 [tool.pytest.ini_options]

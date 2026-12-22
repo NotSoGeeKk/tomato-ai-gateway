@@ -11,6 +11,7 @@ anyio==4.16.0
     #   httpx2
     #   openai
     #   starlette
+    #   watchfiles
 asyncpg==0.32.0
     # via tomato-ai-platform
 attrs==26.1.0
@@ -21,16 +22,21 @@ certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
+click==8.5.1
+    # via uvicorn
 fastapi==0.168.3
     # via tomato-ai-platform
 h11==0.16.0
     # via
     #   httpcore
     #   httpcore2
+    #   uvicorn
 httpcore==1.0.9
     # via httpx
 httpcore2==2.18.1 ; sys_platform != 'emscripten'
     # via httpx2
+httptools==0.9.0
+    # via uvicorn
 httpx==0.29.0
     # via tomato-ai-platform
 httpx2==2.18.1
@@ -62,7 +68,11 @@ pydantic-core==2.50.5
 pydantic-settings==2.16.4
     # via tomato-ai-platform
 python-dotenv==1.2.4
-    # via pydantic-settings
+    # via
+    #   pydantic-settings
+    #   uvicorn
+pyyaml==6.0.5
+    # via uvicorn
 redis==8.2.1
     # via tomato-ai-platform
 referencing==0.37.0
@@ -99,3 +109,11 @@ typing-inspection==0.4.5
     #   fastapi
     #   pydantic
     #   pydantic-settings
+uvicorn==0.58.0
+    # via tomato-ai-platform
+uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
+    # via uvicorn
+watchfiles==1.3.0
+    # via uvicorn
+websockets==17.4
+    # via uvicorn

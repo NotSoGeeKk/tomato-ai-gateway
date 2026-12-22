@@ -1,0 +1,66 @@
+# Render Blueprint: the whole platform as one free web service + a free Key Value (Redis)
+# in Singapore, next to the Neon database (aws-ap-southeast-1).
+#
+# Launch: Render dashboard -> New -> Blueprint -> this repo. Render asks for every
+# `sync: false` value (copy them from .env.production.local); they never go into git.
+services:
+  - type: web
+    name: tomato-ai-gateway
+    runtime: python
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install -r requirements.txt
+    # One process serves all four services (gateway, control plane, worker, refund agent),
+    # routed by path like vercel.json, and runs the background jobs.
+    startCommand: >-
+      uvicorn tomato.combined:app --host 0.0.0.0 --port 10000
+      --proxy-headers --forwarded-allow-ips '*' --timeout-keep-alive 75
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: PORT
+        value: "10000"
+      # Redis-compatible Key Value below, reached over Render's private network.
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tomato-kv
+          property: connectionString
+      # The agent and the eval runner call the gateway in the same process.
+      - key: GATEWAY_URL
+        value: http://127.0.0.1:10000
+      - key: BACKGROUND_JOBS
+        value: "true"
+      - key: ENABLE_EVAL_HOOKS
+        value: "true"
+      # 25 MB Key Value: keep the trace queue small (drained every 5 s anyway).
+      - key: TRACE_STREAM_MAXLEN
+        value: "5000"
+      # Secrets: entered in the Render dashboard, never committed.
+      - key: DATABASE_URL # Neon pooled connection string
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: WORKER_SECRET
+        sync: false
+      - key: AGENT_API_KEY
+        sync: false
+
+  - type: keyvalue
+    name: tomato-kv
+    plan: free
+    region: singapore
+    # Only keys with a TTL are evicted under memory pressure (cache entries, rate-limit
+    # windows, budget counters, which rebuild from Postgres). The trace queue and breaker
+    # state have no TTL and are kept.
+    maxmemoryPolicy: volatile-lru
+    ipAllowList: [] # private network only
