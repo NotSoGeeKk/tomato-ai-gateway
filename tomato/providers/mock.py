@@ -43,6 +43,17 @@ def _fake_args(schema: dict[str, Any], user_text: str) -> dict[str, Any]:
     return args
 
 
+def _pacing(body: dict[str, Any]) -> tuple[float, float]:
+    """(time to first token, per-chunk delay) in seconds. A request may override them with
+    "mock": {"ttft_ms": .., "token_delay_ms": ..} (load tests); real providers never see
+    this field (only FORWARDED_PARAMS are sent upstream)."""
+    s = get_settings()
+    over = body.get("mock") if isinstance(body.get("mock"), dict) else {}
+    ttft = float(over.get("ttft_ms", s.mock_latency_ms))
+    delay = float(over.get("token_delay_ms", s.mock_token_delay_ms))
+    return max(ttft, 0) / 1000, max(delay, 0) / 1000
+
+
 class MockProvider(Provider):
     def __init__(self, name: str = "mock") -> None:
         self.name = name
@@ -71,11 +82,11 @@ class MockProvider(Provider):
         return f"[{self.name}] Mock reply to: {user_text[:200]}", None
 
     async def complete(self, body: dict[str, Any], model: ModelSpec) -> dict[str, Any]:
-        s = get_settings()
+        ttft, delay = _pacing(body)
         text, call = self._plan(body)
         out = text if text is not None else call["function"]["arguments"]
         n_chunks = max(1, len(out.split()))
-        await asyncio.sleep((s.mock_latency_ms + s.mock_token_delay_ms * n_chunks) / 1000)
+        await asyncio.sleep(ttft + delay * n_chunks)
         message: dict[str, Any] = {"role": "assistant", "content": text}
         if call:
             message["tool_calls"] = [call]
@@ -101,7 +112,7 @@ class MockProvider(Provider):
         }
 
     async def stream(self, body: dict[str, Any], model: ModelSpec) -> AsyncIterator[dict[str, Any]]:
-        s = get_settings()
+        ttft, delay = _pacing(body)
         text, call = self._plan(body)
         cid, created = f"chatcmpl-{uuid.uuid4().hex}", int(time.time())
 
@@ -114,7 +125,7 @@ class MockProvider(Provider):
                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
             }
 
-        await asyncio.sleep(s.mock_latency_ms / 1000)
+        await asyncio.sleep(ttft)
         yield chunk({"role": "assistant", "content": "" if text is not None else None})
         if call:
             fn = call["function"]
@@ -132,14 +143,14 @@ class MockProvider(Provider):
             )
             pieces = [fn["arguments"][i : i + 16] for i in range(0, len(fn["arguments"]), 16)]
             for piece in pieces:
-                await asyncio.sleep(s.mock_token_delay_ms / 1000)
+                await asyncio.sleep(delay)
                 yield chunk({"tool_calls": [{"index": 0, "function": {"arguments": piece}}]})
             out = fn["arguments"]
             yield chunk({}, "tool_calls")
         else:
             words = re.findall(r"\S+\s*", text or "")
             for w in words:
-                await asyncio.sleep(s.mock_token_delay_ms / 1000)
+                await asyncio.sleep(delay)
                 yield chunk({"content": w})
             out = text or ""
             yield chunk({}, "stop")

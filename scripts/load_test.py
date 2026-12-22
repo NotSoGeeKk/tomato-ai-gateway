@@ -41,6 +41,9 @@ def pct(values: list[float], q: float) -> float:
     return values[lo] + (values[hi] - values[lo]) * (k - lo)
 
 
+PACING: dict = {}  # filled from --ttft-ms / --token-delay-ms
+
+
 async def one(client, key, session, model, words, results):
     prompt = " ".join(["word"] * words) + f" {uuid.uuid4().hex[:6]}"
     started = time.perf_counter()
@@ -55,6 +58,7 @@ async def one(client, key, session, model, words, results):
                 "stream": True,
                 "stream_options": {"include_usage": True},
                 "messages": [{"role": "user", "content": prompt}],
+                **PACING,
             },
             headers={
                 "Authorization": f"Bearer {key}",
@@ -145,14 +149,39 @@ def main() -> int:
     ap.add_argument("--requests", type=int, default=1000)
     ap.add_argument("--words", type=int, default=40)
     ap.add_argument("--target-p95-ms", type=float, default=50.0)
+    ap.add_argument("--ttft-ms", type=float, help="mock time to first token")
+    ap.add_argument("--token-delay-ms", type=float, help="mock delay per streamed chunk")
     args = ap.parse_args()
+    if args.ttft_ms is not None or args.token_delay_ms is not None:
+        PACING["mock"] = {
+            k: v
+            for k, v in (("ttft_ms", args.ttft_ms), ("token_delay_ms", args.token_delay_ms))
+            if v is not None
+        }
     base = args.base_url.rstrip("/")
 
     created = httpx.post(f"{base}/api/eval/team", json={"rpm": 1_000_000}, timeout=60).json()
+    # Guard: never put load on a real provider. If the model isn't served by its own
+    # (mock) provider, e.g. the host lacks MOCK_PROVIDERS, routing would fall back to a
+    # real one. Check one request first and abort.
+    probe = httpx.post(
+        f"{base}/v1/chat/completions",
+        json={"model": args.model, "messages": [{"role": "user", "content": "probe"}]},
+        headers={"Authorization": f"Bearer {created['api_key']}", "X-Tomato-Cache": "skip"},
+        timeout=60,
+    )
+    served_by = probe.headers.get("x-tomato-provider")
+    if probe.status_code != 200 or served_by != args.model.split("/", 1)[0]:
+        print(
+            f"ABORT: {args.model} was served by {served_by!r} (HTTP {probe.status_code}); "
+            "enable the mock provider on the server first (MOCK_PROVIDERS)."
+        )
+        return 2
     session = f"loadtest-{uuid.uuid4().hex[:8]}"
     print(
         f"target {base} | model {args.model} | {args.concurrency} concurrent streams | "
-        f"{args.requests} requests | session {session}",
+        f"{args.requests} requests | pacing {PACING.get('mock', 'server default')} | "
+        f"session {session}",
         flush=True,
     )
     results, elapsed = asyncio.run(

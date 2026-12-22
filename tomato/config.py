@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     # Long-running hosts (Render): run the background work in-process instead of relying
     # only on the cron. Serverless hosts (Vercel) leave this off and use the cron.
     background_jobs: bool = False
+    # Uvicorn's per-request access log duplicates the traces; off by default in the
+    # combined server (it costs real CPU on small instances).
+    access_log: bool = False
     bg_trace_drain_every_s: float = 5.0
     bg_eval_tick_every_s: float = 10.0
     bg_cache_sweep_every_s: float = 600.0

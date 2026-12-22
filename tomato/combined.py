@@ -36,6 +36,8 @@ def _configure_logging() -> None:
         app_log.addHandler(handler)
         app_log.setLevel(logging.INFO)
         app_log.propagate = False
+    # Every request is already a trace; uvicorn's access line is redundant.
+    logging.getLogger("uvicorn.access").disabled = not get_settings().access_log
 
 
 _configure_logging()

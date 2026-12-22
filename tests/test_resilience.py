@@ -425,3 +425,15 @@ async def test_pinned_only_mock_is_invisible_unless_named(gateway, auth, monkeyp
     r = await post(gateway, auth, body("auto"))  # never picked by routing
     assert r.status_code == 503
     assert (await gateway.get("/api/eval/providers")).json() == {"providers": []}
+
+
+async def test_mock_pacing_override_is_per_request(gateway, auth):
+    import time as _t
+
+    started = _t.perf_counter()
+    r = await post(
+        gateway,
+        auth,
+        body("mock-a/mock-1", stream=True, mock={"ttft_ms": 120, "token_delay_ms": 0}),
+    )
+    assert r.status_code == 200 and _t.perf_counter() - started >= 0.12
