@@ -22,6 +22,8 @@ from tomato.resources import pg_pool
 
 log = logging.getLogger("tomato.control")
 
+UUID = "^[0-9a-fA-F-]{36}$"
+
 STATIC = Path(__file__).parent / "static"
 
 app = FastAPI(title="Tomato Control Plane", version="0.1.0")
@@ -48,6 +50,13 @@ async def admin_home(request: Request) -> Response:
     if not is_admin(request):
         return RedirectResponse("/admin/login", status_code=303)
     return _page("dashboard.html")
+
+
+@app.get("/admin/teams", include_in_schema=False)
+async def admin_teams(request: Request) -> Response:
+    if not is_admin(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    return _page("teams.html")
 
 
 @app.get("/admin/prompts", include_in_schema=False)
@@ -137,23 +146,64 @@ async def get_trace(request_id: str) -> dict:
 
 
 @app.get("/api/control/teams", dependencies=admin)
-async def list_teams() -> dict:
+async def list_teams(
+    q: str | None = Query(None, max_length=80),
+    with_usage: bool = False,
+    limit: int = Query(100, ge=1, le=500),
+) -> dict:
+    """Teams, newest first. with_usage adds this period's spend and tokens (one Redis read
+    per team, so the list is capped)."""
     pool = await pg_pool.get()
     rows = await pool.fetch(
-        "select id, name, routing_policy, budget_inr, created_at"
-        " from teams order by created_at desc"
+        """
+        select t.*, (select count(*) from api_keys k
+                     where k.team_id = t.id and k.revoked_at is null) as active_keys
+        from teams t
+        where $1::text is null or t.name ilike '%' || $1 || '%'
+        order by t.created_at desc limit $2
+        """,
+        q,
+        limit,
+    )
+    out = []
+    for r in rows:
+        team = {**_team_out(r), "active_keys": r["active_keys"]}
+        if with_usage:
+            team["usage"] = await _usage_for(r)
+        out.append(team)
+    return {"data": out}
+
+
+async def _usage_for(r) -> dict | None:
+    from tomato.gateway import limits
+
+    try:
+        return await limits.usage(
+            {
+                "team_id": str(r["id"]),
+                "budget_period": r["budget_period"],
+                "budget_inr": float(r["budget_inr"]) if r["budget_inr"] is not None else None,
+                "token_budget": r["token_budget"],
+            }
+        )
+    except Exception:  # noqa: BLE001 - a usage read failing must not break the list
+        return None
+
+
+@app.get("/api/control/teams/{team_id}", dependencies=admin)
+async def get_team(team_id: str = Path_(pattern=UUID)) -> dict:
+    """Everything the admin UI shows for one team: settings, usage, keys, routes."""
+    r = await _team_row(team_id)
+    keys = (await list_keys(team_id))["data"]
+    pool = await pg_pool.get()
+    routes = await pool.fetch(
+        "select * from routes where team_id = $1::uuid order by name", team_id
     )
     return {
-        "data": [
-            {
-                "id": str(r["id"]),
-                "name": r["name"],
-                "routing_policy": r["routing_policy"],
-                "budget_inr": float(r["budget_inr"]) if r["budget_inr"] is not None else None,
-                "created_at": r["created_at"].isoformat(),
-            }
-            for r in rows
-        ]
+        **_team_out(r),
+        "usage": await _usage_for(r),
+        "keys": keys,
+        "routes": [_route_out(x) for x in routes],
     }
 
 
@@ -287,13 +337,10 @@ def _team_out(r) -> dict:
         "budget_period": r["budget_period"],
         "blocked_topics": list(r["blocked_topics"]),
         "cache_enabled": r["cache_enabled"],
-        "cache_threshold": r["cache_threshold"],
+        "cache_threshold": round(float(r["cache_threshold"]), 4),  # stored as real (float32)
         "cache_ttl_seconds": r["cache_ttl_seconds"],
         "created_at": r["created_at"].isoformat(),
     }
-
-
-UUID = "^[0-9a-fA-F-]{36}$"
 
 
 class TeamCreate(BaseModel):

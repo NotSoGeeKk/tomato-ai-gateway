@@ -1,6 +1,7 @@
 # Tomato AI Platform
 
-Live: https://tomato-ai-gateway-onjx.onrender.com (dashboard `/admin`, refund agent `/agent`)
+Live: https://tomato-ai-gateway-onjx.onrender.com (admin: `/admin` dashboard, `/admin/teams` teams & keys,
+`/admin/prompts` prompts & evals; refund agent `/agent`)
 
 An internal AI gateway: an OpenAI-compatible API with routing, fallbacks, budgets, caching,
 guardrails, a prompt registry, evals and tracing. See [PLAN.md](PLAN.md) for architecture and progress.

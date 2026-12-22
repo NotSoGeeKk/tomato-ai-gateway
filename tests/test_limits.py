@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -300,3 +301,57 @@ async def test_tiny_budget_keeps_its_precision(gateway, control):
     team_id, h = await make_team(gateway, budget_inr=0.00001)
     assert (await chat(gateway, h)).status_code == 200  # not rounded down to ₹0
     assert (await chat(gateway, h)).status_code == 429
+
+
+async def test_team_list_with_usage_and_search(gateway, control):
+    name = f"payments-{uuid.uuid4().hex[:6]}"
+    r = await control.post(
+        "/api/control/teams", headers=ADMIN, json={"name": name, "budget_inr": 10, "rpm": 100}
+    )
+    h = {"Authorization": f"Bearer {r.json()['api_key']}"}
+    await chat(gateway, h)
+    listed = (
+        await control.get(f"/api/control/teams?with_usage=true&q={name}", headers=ADMIN)
+    ).json()["data"]
+    assert [t["name"] for t in listed] == [name]
+    t = listed[0]
+    assert t["active_keys"] == 1 and t["usage"]["spent_inr"] > 0 and t["budget_inr"] == 10
+
+
+async def test_team_detail_has_keys_routes_and_usage(gateway, control):
+    created = (
+        await control.post(
+            "/api/control/teams", headers=ADMIN, json={"name": f"ops-{uuid.uuid4().hex[:6]}"}
+        )
+    ).json()
+    tid = created["team"]["id"]
+    await control.put(
+        "/api/control/routes",
+        headers=ADMIN,
+        json={"name": "ops-chat", "policy": "cheapest", "team_id": tid},
+    )
+    d = (await control.get(f"/api/control/teams/{tid}", headers=ADMIN)).json()
+    assert d["name"] == created["team"]["name"] and len(d["keys"]) == 1
+    assert [r["name"] for r in d["routes"]] == ["ops-chat"]
+    assert d["usage"]["spent_inr"] == 0 and d["usage"]["period"] == "month"
+    assert (
+        await control.get(f"/api/control/teams/{uuid.uuid4()}", headers=ADMIN)
+    ).status_code == 404
+
+
+async def test_admin_pages_share_navigation(control):
+    assert (await control.get("/admin/teams")).status_code == 303  # needs sign-in
+    r = await control.post(
+        "/admin/login",
+        content="token=test-admin-token",
+        headers={"content-type": "application/x-www-form-urlencoded"},
+    )
+    control.cookies.set("tomato_admin", r.cookies["tomato_admin"])
+    for path, title in (
+        ("/admin", "Gateway Dashboard"),
+        ("/admin/teams", "Teams and Keys"),
+        ("/admin/prompts", "Prompts and Evals"),
+    ):
+        page = (await control.get(path)).text
+        assert f"<title>{title}</title>" in page
+        assert 'href="/admin/teams"' in page and 'aria-current="page"' in page

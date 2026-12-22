@@ -68,7 +68,9 @@
 - [x] **G2** load test: 50 concurrent streams. Local p95 overhead 3.3-11.5 ms (pass). Render free (fraction of 1 CPU):
   p95 9.6 ms @10, 22.6 ms @20, 77.5-98.8 ms @50 (CPU-bound). 2-5% connect failures at the host's edge (not the app).
   Numbers + method in README
-- [ ] **G1** admin UI: teams, keys, budgets, policies (dashboard + prompts/evals pages exist)
+- [x] **G1** admin UI: /admin/teams (team list with spend vs budget, create team + first key shown once, budgets /
+  period / policy / blocked topics / cache settings, keys: create (shown once) / RPM / revoke, team + global routes,
+  circuit breakers with reset); shared nav across /admin, /admin/teams, /admin/prompts
 - [ ] **Bonus** MCP server, Hindi PII, A/B routing, shadow traffic (G3)
 
 ## Walkthrough answers (keep updated)

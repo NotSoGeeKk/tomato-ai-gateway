@@ -30,6 +30,13 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text-primary);
          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  nav.top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 16px; }
+  nav.top b { font-size: 16px; margin-right: 8px; }
+  nav.top a { color: var(--text-secondary); text-decoration: none; padding: 5px 10px; border-radius: 8px; }
+  nav.top a[aria-current="page"] { background: var(--surface-1); border: 1px solid var(--line); color: var(--text-primary); }
+  nav.top form { margin: 0 0 0 auto; }
+  nav.top .navbtn { border: 1px solid var(--line); background: var(--surface-1); color: var(--text-primary);
+                    border-radius: 8px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; }
   .wrap { max-width: 1240px; margin: 0 auto; padding: 20px 16px 48px; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 18px; }
   header h1 { font-size: 18px; margin: 0; flex: 1 1 auto; }
@@ -87,8 +94,15 @@
 </head>
 <body>
 <div class="wrap">
+  <nav class="top" aria-label="Admin">
+    <b>Tomato AI Gateway</b>
+    <a href="/admin" aria-current="page">Dashboard</a>
+    <a href="/admin/teams">Teams &amp; keys</a>
+    <a href="/admin/prompts">Prompts &amp; evals</a>
+    <form method="post" action="/admin/logout"><button class="navbtn">Sign out</button></form>
+  </nav>
   <header>
-    <h1>Tomato AI Gateway <small>observability</small></h1>
+    <h1>Observability</h1>
     <div class="controls">
       <div class="seg" role="group" aria-label="Time window" id="windows">
         <button data-w="1h" aria-pressed="true">1h</button>
@@ -96,9 +110,7 @@
         <button data-w="7d" aria-pressed="false">7d</button>
       </div>
       <select id="team" aria-label="Team filter"><option value="">All teams</option></select>
-      <a class="btn" href="/admin/prompts" style="text-decoration:none">Prompts &amp; evals</a>
       <button class="btn" id="refresh">Refresh</button>
-      <form method="post" action="/admin/logout" style="margin:0"><button class="btn">Sign out</button></form>
     </div>
   </header>
   <div class="status" id="status">Loading…</div>

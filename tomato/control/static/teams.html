@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teams and Keys</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f5f2; --surface-1: #fcfcfb; --surface-2: #f1f0ec; --line: #e3e1dc; --hover: rgba(0,0,0,.04);
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --accent: #2a78d6; --accent-ink: #fff;
+    --good: #0ca30c; --warning: #fab219; --critical: #d03b3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --bg: #121211; --surface-1: #1a1a19; --surface-2: #222220; --line: #2e2e2b; --hover: rgba(255,255,255,.05);
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e86; --accent: #3987e5;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121211; --surface-1: #1a1a19; --surface-2: #222220; --line: #2e2e2b; --hover: rgba(255,255,255,.05);
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e86; --accent: #3987e5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text-primary);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 20px 16px 48px; }
+  nav.top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 16px; }
+  nav.top b { font-size: 16px; margin-right: 8px; }
+  nav.top a { color: var(--text-secondary); text-decoration: none; padding: 5px 10px; border-radius: 8px; }
+  nav.top a[aria-current="page"] { background: var(--surface-1); border: 1px solid var(--line); color: var(--text-primary); }
+  nav.top form { margin: 0 0 0 auto; }
+  .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; }
+  .layout > * { min-width: 0; }
+  .card { background: var(--surface-1); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .card + .card { margin-top: 14px; }
+  .card h2 { font-size: 14px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  .card h2 .spacer { flex: 1; }
+  .muted { color: var(--text-muted); font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .btn { border: 1px solid var(--line); background: var(--surface-1); color: var(--text-primary);
+         border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn.danger { color: var(--critical); }
+  .btn.small { padding: 3px 9px; font-size: 12px; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  input, select, textarea { border: 1px solid var(--line); background: var(--surface-1); color: var(--text-primary);
+         border-radius: 8px; padding: 6px 9px; font: inherit; min-width: 0; }
+  input[type=checkbox] { padding: 0; }
+  textarea { width: 100%; resize: vertical; min-height: 60px; }
+  .search { width: 100%; margin-bottom: 8px; }
+  .teamlist { max-height: 70vh; overflow: auto; margin: 0 -6px; }
+  .teamlist button { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: inherit;
+                     font: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+  .teamlist button:hover, .teamlist button[aria-current="true"] { background: var(--hover); }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .form { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; }
+  .form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+  .form label.wide { grid-column: 1 / -1; }
+  .form .check { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text-primary); }
+  .meter { margin: 4px 0 10px; }
+  .meter .head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .bar { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .bar span { display: block; height: 100%; border-radius: 4px; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 1px 8px; border-radius: 999px;
+          border: 1px solid var(--line); color: var(--text-secondary); }
+  .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: middle; }
+  th { color: var(--text-secondary); font-weight: 500; font-size: 12px; }
+  .scroll { overflow-x: auto; }
+  .secret { border: 1px solid var(--warning); background: var(--surface-2); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  .secret code { display: block; word-break: break-all; margin: 6px 0; font-size: 13px; }
+  .status { font-size: 12px; color: var(--text-muted); min-height: 18px; margin-top: 6px; }
+  .status.err { color: var(--critical); }
+  .empty { color: var(--text-muted); font-size: 13px; padding: 12px 0; }
+  .models { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+  details summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; margin: 4px 0; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } .teamlist { max-height: 40vh; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="top" aria-label="Admin">
+    <b>Tomato AI Gateway</b>
+    <a href="/admin">Dashboard</a>
+    <a href="/admin/teams" aria-current="page">Teams &amp; keys</a>
+    <a href="/admin/prompts">Prompts &amp; evals</a>
+    <form method="post" action="/admin/logout"><button class="btn small">Sign out</button></form>
+  </nav>
+
+  <div class="layout">
+    <aside>
+      <div class="card">
+        <h2>Teams <span class="spacer"></span><button class="btn small primary" id="new-team">New team</button></h2>
+        <div id="new-team-form" hidden>
+          <div class="form" style="margin-bottom:10px">
+            <label class="wide">Name <input id="nt-name" maxlength="80" placeholder="e.g. support"></label>
+            <label>Routing policy <select id="nt-policy"><option>cheapest</option><option>fastest</option><option>quality</option></select></label>
+            <label>Key RPM <input id="nt-rpm" type="number" min="1" value="60"></label>
+            <label>Budget ₹ <input id="nt-budget" type="number" min="0" step="any" placeholder="unlimited"></label>
+            <label>Period <select id="nt-period"><option value="month">month</option><option value="day">day</option><option value="total">total</option></select></label>
+          </div>
+          <div class="row"><button class="btn primary" id="nt-create">Create</button><button class="btn" id="nt-cancel">Cancel</button></div>
+          <div class="status" id="nt-status"></div>
+        </div>
+        <div id="new-team-secret"></div>
+        <input class="search" id="search" type="search" placeholder="Filter teams" aria-label="Filter teams">
+        <div class="teamlist" id="teams"><div class="empty">Loading…</div></div>
+      </div>
+    </aside>
+
+    <main id="main">
+      <div class="card"><div class="empty">Select a team to manage its budgets, policy and keys.</div></div>
+    </main>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h2>Platform <span class="spacer"></span></h2>
+    <details open><summary>Circuit breakers</summary><div id="breakers" class="row" style="margin:8px 0"></div></details>
+    <details><summary>Global routes (available to every team)</summary><div id="global-routes"></div></details>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const inr = (v) => v == null ? "—" : "₹" + (v === 0 ? "0" : v < 1 ? String(Number(v.toPrecision(3))) : v.toLocaleString("en-IN", {maximumFractionDigits: 2}));
+const num = (v) => v == null ? "—" : Number(v).toLocaleString("en-IN");
+const PERIOD = { day: "today", month: "this month", total: "in total" };
+let current = null, models = [], teamsCache = [];
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
+  if (r.status === 401) { location.href = "/admin/login"; throw new Error("auth"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error?.message || data.detail || r.statusText);
+  return data;
+}
+function status(id, text, err = false) { const el = $(id); if (!el) return; el.textContent = text; el.className = "status" + (err ? " err" : ""); }
+
+// Two-step confirm for destructive actions (no blocking browser dialogs).
+function armed(btn, label) {
+  if (btn.dataset.armed === "1") return true;
+  const orig = btn.textContent;
+  btn.dataset.armed = "1"; btn.textContent = label;
+  setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = orig; } }, 5000);
+  return false;
+}
+
+function meter(label, used, limit, fmt, extra = "") {
+  if (limit == null) return `<div class="meter"><div class="head"><span>${esc(label)}</span><span>${esc(fmt(used))} <span class="muted">· no limit</span></span></div></div>`;
+  const pct = limit > 0 ? Math.min(used / limit, 1) : 1;
+  const c = pct >= 1 ? "var(--critical)" : pct >= 0.8 ? "var(--warning)" : "var(--good)";
+  const word = pct >= 1 ? "exhausted" : pct >= 0.8 ? "near limit" : "ok";
+  return `<div class="meter"><div class="head"><span>${esc(label)}</span><span>${esc(fmt(used))} of ${esc(fmt(limit))} <span class="pill" style="--c:${c}"><span class="dot"></span>${word}</span></span></div>
+    <div class="bar" role="img" aria-label="${esc(label)} ${Math.round(pct * 100)}% used"><span style="width:${(pct * 100).toFixed(1)}%;background:${c}"></span></div>${extra}</div>`;
+}
+
+// ---- team list ---------------------------------------------------------------------------
+async function loadTeams() {
+  const q = $("search").value.trim();
+  const { data } = await api("/api/control/teams?with_usage=true&limit=200" + (q ? "&q=" + encodeURIComponent(q) : ""));
+  teamsCache = data;
+  $("teams").innerHTML = data.length ? data.map(t => {
+    const u = t.usage;
+    const spend = u ? (t.budget_inr != null ? `${inr(u.spent_inr)} of ${inr(t.budget_inr)} ${PERIOD[t.budget_period]}` : `${inr(u.spent_inr)} ${PERIOD[t.budget_period]}`) : "";
+    return `<button data-team="${esc(t.id)}" aria-current="${current && current.id === t.id}">
+      <div><b>${esc(t.name)}</b></div>
+      <div class="muted">${esc(t.routing_policy)} · ${t.active_keys} key${t.active_keys === 1 ? "" : "s"}${spend ? " · " + esc(spend) : ""}</div></button>`;
+  }).join("") : '<div class="empty">No teams match.</div>';
+}
+
+// ---- team detail ---------------------------------------------------------------------------
+async function openTeam(id) {
+  const t = await api("/api/control/teams/" + id);
+  current = t;
+  document.querySelectorAll("#teams [data-team]").forEach(b => b.setAttribute("aria-current", String(b.dataset.team === id)));
+  const u = t.usage || {};
+  const resets = u.resets_at ? `<div class="muted">Resets ${esc(new Date(u.resets_at).toLocaleString())}</div>` : "";
+  const held = u.reserved_inr ? `<div class="muted">${inr(u.reserved_inr)} held by ${u.in_flight} in-flight request(s)</div>` : "";
+  $("main").innerHTML = `
+    <div class="card">
+      <h2>${esc(t.name)} <span class="spacer"></span><span class="muted mono">${esc(t.id)}</span></h2>
+      ${meter("Spend " + (PERIOD[t.budget_period] || ""), u.spent_inr || 0, t.budget_inr, inr, held)}
+      ${meter("Tokens " + (PERIOD[t.budget_period] || ""), u.tokens || 0, t.token_budget, num)}
+      ${resets}
+    </div>
+
+    <div class="card">
+      <h2>Budgets &amp; policy</h2>
+      <div class="form">
+        <label>Budget ₹ (blank = unlimited) <input id="f-budget" type="number" min="0" step="any" value="${t.budget_inr ?? ""}"></label>
+        <label>Token budget (blank = unlimited) <input id="f-tokens" type="number" min="0" step="1" value="${t.token_budget ?? ""}"></label>
+        <label>Budget period <select id="f-period">${["day","month","total"].map(p => `<option ${p === t.budget_period ? "selected" : ""}>${p}</option>`).join("")}</select></label>
+        <label>Routing policy <select id="f-policy">${["cheapest","fastest","quality"].map(p => `<option ${p === t.routing_policy ? "selected" : ""}>${p}</option>`).join("")}</select></label>
+        <label class="wide">Blocked topics (one per line) <textarea id="f-topics" placeholder="e.g. politics">${esc(t.blocked_topics.join("\n"))}</textarea></label>
+        <label class="check"><input id="f-cache" type="checkbox" ${t.cache_enabled ? "checked" : ""}> Semantic cache on</label>
+        <label>Cache similarity threshold <input id="f-threshold" type="number" min="0.5" max="1" step="0.01" value="${t.cache_threshold}"></label>
+        <label>Cache TTL (seconds) <input id="f-ttl" type="number" min="1" step="1" value="${t.cache_ttl_seconds}"></label>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="save">Save changes</button>
+        <span class="muted">Live on every gateway instance within 30 s.</span></div>
+      <div class="status" id="save-status"></div>
+    </div>
+
+    <div class="card">
+      <h2>API keys <span class="spacer"></span></h2>
+      <div id="key-secret"></div>
+      ${t.keys.length ? `<div class="scroll"><table><thead><tr><th>Key</th><th>Name</th><th>Requests / min</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody>${
+        t.keys.map(k => `<tr>
+          <td class="mono">${esc(k.prefix)}…</td><td>${esc(k.name)}</td>
+          <td>${k.revoked_at ? esc(k.rpm) : `<span class="row"><input type="number" min="1" value="${k.rpm}" data-rpm="${esc(k.id)}" style="width:90px" aria-label="RPM for ${esc(k.prefix)}"><button class="btn small" data-save-rpm="${esc(k.id)}">Set</button></span>`}</td>
+          <td class="muted">${esc(new Date(k.created_at).toLocaleDateString())}</td>
+          <td>${k.revoked_at ? '<span class="pill" style="--c:var(--critical)"><span class="dot"></span>revoked</span>' : '<span class="pill" style="--c:var(--good)"><span class="dot"></span>active</span>'}</td>
+          <td>${k.revoked_at ? "" : k.name === "eval-runner"
+            ? '<span class="muted" title="Created and used by the eval runner; revoking it would break eval runs">managed</span>'
+            : `<button class="btn small danger" data-revoke="${esc(k.id)}">Revoke</button>`}</td></tr>`).join("")
+      }</tbody></table></div>` : '<div class="empty">No keys yet.</div>'}
+      <div class="row" style="margin-top:10px">
+        <input id="k-name" placeholder="key name, e.g. prod-backend" maxlength="80">
+        <input id="k-rpm" type="number" min="1" value="60" style="width:100px" aria-label="Requests per minute">
+        <button class="btn" id="k-create">Create key</button>
+      </div>
+      <div class="status" id="key-status"></div>
+    </div>
+
+    <div class="card">
+      <h2>Routes for this team</h2>
+      <div class="muted" style="margin-bottom:8px">Call a route by name as the <span class="mono">model</span>, or with <span class="mono">X-Tomato-Route</span>. Team routes override global routes of the same name.</div>
+      ${routesTable(t.routes)}
+      ${routeForm("t")}
+    </div>`;
+}
+
+function routesTable(routes) {
+  if (!routes.length) return '<div class="empty">No routes.</div>';
+  return `<div class="scroll"><table><thead><tr><th>Name</th><th>Policy</th><th>Models</th><th></th></tr></thead><tbody>${
+    routes.map(r => `<tr><td class="mono">${esc(r.name)}</td><td>${esc(r.policy)}</td>
+      <td class="muted">${r.models.length ? r.models.map(esc).join(" → ") : "any (policy picks)"}</td>
+      <td><button class="btn small danger" data-del-route="${esc(r.id)}">Delete</button></td></tr>`).join("")
+  }</tbody></table></div>`;
+}
+function routeForm(prefix) {
+  return `<details style="margin-top:8px"><summary>Add or replace a route</summary>
+    <div class="form" style="margin:8px 0">
+      <label>Name <input id="${prefix}-r-name" placeholder="support-chat" pattern="[a-z0-9][a-z0-9._-]*"></label>
+      <label>Policy <select id="${prefix}-r-policy"><option>cheapest</option><option>fastest</option><option>quality</option><option>ordered</option></select></label>
+      <label class="wide">Models (optional; required for "ordered", tried in the order ticked)
+        <div class="models" id="${prefix}-r-models">${models.map(m => `<label class="check"><input type="checkbox" value="${esc(m.id)}"> ${esc(m.id)}</label>`).join("")}</div></label>
+    </div>
+    <button class="btn" data-add-route="${prefix}">Save route</button><div class="status" id="${prefix}-r-status"></div></details>`;
+}
+
+async function saveTeam() {
+  const t = current, val = (id) => $(id).value.trim();
+  const optNum = (v) => v === "" ? null : Number(v);
+  const next = {
+    budget_inr: optNum(val("f-budget")), token_budget: optNum(val("f-tokens")),
+    budget_period: val("f-period"), routing_policy: val("f-policy"),
+    blocked_topics: val("f-topics").split("\n").map(s => s.trim()).filter(Boolean),
+    cache_enabled: $("f-cache").checked, cache_threshold: Number(val("f-threshold")),
+    cache_ttl_seconds: Number(val("f-ttl")),
+  };
+  const changes = {};
+  for (const [k, v] of Object.entries(next)) if (JSON.stringify(v) !== JSON.stringify(t[k])) changes[k] = v;
+  if (!Object.keys(changes).length) return status("save-status", "Nothing changed.");
+  try {
+    await api("/api/control/teams/" + t.id, { method: "PATCH", body: JSON.stringify(changes) });
+    await openTeam(t.id); loadTeams();
+    status("save-status", "Saved: " + Object.keys(changes).join(", ") + ". Live within 30 s.");
+  } catch (e) { status("save-status", "Couldn't save: " + e.message, true); }
+}
+
+function showSecret(el, key, what) {
+  el.innerHTML = `<div class="secret" role="status"><b>${esc(what)}</b> — copy it now; it won't be shown again.
+    <code class="mono" id="secret-value">${esc(key)}</code>
+    <button class="btn small" id="copy-secret">Copy</button> <span class="muted" id="copy-status"></span></div>`;
+  $("copy-secret").onclick = async () => {
+    try { await navigator.clipboard.writeText(key); $("copy-status").textContent = "Copied."; }
+    catch { $("copy-status").textContent = "Select and copy the key above."; }
+  };
+}
+
+async function createKey() {
+  try {
+    const body = { name: $("k-name").value.trim() || "default", rpm: Number($("k-rpm").value) || 60 };
+    const r = await api(`/api/control/teams/${current.id}/keys`, { method: "POST", body: JSON.stringify(body) });
+    await openTeam(current.id); loadTeams();
+    showSecret($("key-secret"), r.api_key, `New key "${body.name}" (${body.rpm} rpm)`);
+  } catch (e) { status("key-status", "Couldn't create key: " + e.message, true); }
+}
+
+async function createTeam() {
+  const name = $("nt-name").value.trim();
+  if (!name) return status("nt-status", "Give the team a name.", true);
+  const budget = $("nt-budget").value.trim();
+  try {
+    const r = await api("/api/control/teams", { method: "POST", body: JSON.stringify({
+      name, routing_policy: $("nt-policy").value, rpm: Number($("nt-rpm").value) || 60,
+      budget_inr: budget === "" ? null : Number(budget), budget_period: $("nt-period").value }) });
+    $("new-team-form").hidden = true;
+    await loadTeams(); await openTeam(r.team.id);
+    showSecret($("new-team-secret"), r.api_key, `Team "${r.team.name}" created. Its first API key`);
+  } catch (e) { status("nt-status", "Couldn't create team: " + e.message, true); }
+}
+
+async function saveRoute(prefix) {
+  const name = $(prefix + "-r-name").value.trim().toLowerCase();
+  const picked = [...document.querySelectorAll(`#${prefix}-r-models input:checked`)].map(x => x.value);
+  const body = { name, policy: $(prefix + "-r-policy").value, models: picked };
+  if (prefix === "t") body.team_id = current.id;
+  try {
+    await api("/api/control/routes", { method: "PUT", body: JSON.stringify(body) });
+    if (prefix === "t") await openTeam(current.id); else await loadPlatform();
+  } catch (e) { status(prefix + "-r-status", "Couldn't save route: " + e.message, true); }
+}
+
+// ---- platform: breakers + global routes -----------------------------------------------------
+async function loadPlatform() {
+  const [b, r] = await Promise.all([api("/api/control/breakers"), api("/api/control/routes")]);
+  const colour = { closed: "var(--good)", half_open: "var(--warning)", open: "var(--critical)" };
+  $("breakers").innerHTML = Object.entries(b.data).map(([p, s]) =>
+    `<span class="pill" style="--c:${colour[s.state] || "var(--text-muted)"}"><span class="dot"></span>${esc(p)}: ${esc(s.state.replace("_", "-"))}${s.state === "open" ? ` · ${Math.ceil(s.open_for_s)}s` : ""}</span>`).join("")
+    + `<button class="btn small danger" id="reset-breakers">Reset all</button>`;
+  $("global-routes").innerHTML = routesTable(r.data.filter(x => !x.team_id)) + routeForm("g");
+}
+
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("button"); if (!el) return;
+  if (el.dataset.team) return openTeam(el.dataset.team);
+  if (el.id === "save") return saveTeam();
+  if (el.id === "k-create") return createKey();
+  if (el.id === "new-team") { $("new-team-form").hidden = false; $("nt-name").focus(); return; }
+  if (el.id === "nt-cancel") { $("new-team-form").hidden = true; return; }
+  if (el.id === "nt-create") return createTeam();
+  if (el.dataset.addRoute) return saveRoute(el.dataset.addRoute);
+  if (el.dataset.saveRpm) {
+    const rpm = Number(document.querySelector(`[data-rpm="${CSS.escape(el.dataset.saveRpm)}"]`).value);
+    try { await api("/api/control/keys/" + el.dataset.saveRpm, { method: "PATCH", body: JSON.stringify({ rpm }) });
+          status("key-status", `Limit set to ${rpm} requests/min (live within 30 s).`); }
+    catch (err) { status("key-status", "Couldn't update: " + err.message, true); }
+    return;
+  }
+  if (el.dataset.revoke) {
+    if (!armed(el, "Confirm revoke")) return;
+    try { await api(`/api/control/keys/${el.dataset.revoke}/revoke`, { method: "POST" }); await openTeam(current.id); loadTeams();
+          status("key-status", "Key revoked; requests with it fail within 30 s."); }
+    catch (err) { status("key-status", "Couldn't revoke: " + err.message, true); }
+    return;
+  }
+  if (el.dataset.delRoute) {
+    if (!armed(el, "Confirm delete")) return;
+    try { await api("/api/control/routes/" + el.dataset.delRoute, { method: "DELETE" });
+          if (current) await openTeam(current.id); await loadPlatform(); }
+    catch (err) { alertInline(err); }
+    return;
+  }
+  if (el.id === "reset-breakers") {
+    if (!armed(el, "Confirm reset")) return;
+    try { await api("/api/control/breakers/reset", { method: "POST" }); await loadPlatform(); } catch (err) { alertInline(err); }
+  }
+});
+function alertInline(err) { const s = document.createElement("div"); s.className = "status err"; s.textContent = err.message; $("main").prepend(s); }
+
+let st;
+$("search").addEventListener("input", () => { clearTimeout(st); st = setTimeout(loadTeams, 250); });
+
+(async () => {
+  try {
+    models = (await api("/api/control/models")).data;
+    await Promise.all([loadTeams(), loadPlatform()]);
+    const want = new URLSearchParams(location.search).get("team");
+    if (want) openTeam(want);
+  } catch (e) { if (e.message !== "auth") $("teams").textContent = "Couldn't load: " + e.message; }
+})();
+</script>
+</body>
+</html>
