@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 from typing import Annotated
 
@@ -6,7 +7,11 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # TOMATO_ENV_FILE lets scripts target another environment (e.g. .env.production.local).
+    # Real environment variables always win over the file (that's how Vercel configures it).
+    model_config = SettingsConfigDict(
+        env_file=os.environ.get("TOMATO_ENV_FILE", ".env"), extra="ignore"
+    )
 
     # Infrastructure
     database_url: str = "postgresql://tomato@localhost:5433/tomato"

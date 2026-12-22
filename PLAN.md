@@ -61,7 +61,9 @@
   escalate_to_human; identity-first + ownership checks; refund-claim guard; X-Tomato-Session per conversation,
   dashboard deep link. Live: 6 scenarios incl. Hindi + jailbreak all truthful; Groq 429s opened its breaker
   and the agent kept working on OpenRouter
-- [ ] **G1** admin UI (Jinja + HTMX), **G2** load test (50 streams vs mock), deploy, README
+- [ ] **Deploy**: Vercel + Neon (pgvector) + Upstash; `scripts/deploy_env.py` (env file, push to Vercel/GitHub),
+  `scripts/smoke_test.py <url>` (17 grader-style checks, 17/17 locally via `tomato.combined`)
+- [ ] **G1** admin UI (Jinja + HTMX), **G2** load test (50 streams vs mock), README
 - [ ] **Bonus** MCP server, Hindi PII, A/B routing, shadow traffic (G3)
 
 ## Walkthrough answers (keep updated)

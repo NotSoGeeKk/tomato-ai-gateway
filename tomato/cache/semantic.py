@@ -29,6 +29,7 @@ import json
 import logging
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -125,7 +126,11 @@ def _normalize_prompt(text: str) -> str:
 
 
 def plan(
-    body: dict[str, Any], principal: Principal, header: str | None, route_header: str | None
+    body: dict[str, Any],
+    principal: Principal,
+    header: str | None,
+    route_header: str | None,
+    chaos: bool = False,
 ) -> CachePlan:
     s = get_settings()
     mode = (header or "").strip().lower()
@@ -133,6 +138,9 @@ def plan(
         return CachePlan(False, False, "disabled")
     if mode in ("skip", "no-store", "off"):
         return CachePlan(False, False, "skip_header")
+    if chaos:
+        # A chaos test must exercise real provider failure and fallback, not a cached answer.
+        return CachePlan(False, False, "chaos_test")
     messages = body.get("messages") or []
     last = messages[-1] if messages else {}
     text = text_of(last.get("content")) if last.get("role") == "user" else ""
@@ -278,33 +286,47 @@ async def store(
     """Save a (PII-redacted) answer. Runs after the response is sent; never raises."""
     if not p.store or not storable(message, finish_reason):
         return
+    response = {
+        "message": {"role": "assistant", "content": message["content"]},
+        "finish_reason": "stop",
+    }
+    u = usage or {}
+    saved_usage = {
+        "prompt_tokens": int(u.get("prompt_tokens") or 0),
+        "completion_tokens": int(u.get("completion_tokens") or 0),
+        "total_tokens": int(u.get("total_tokens") or 0),
+        "cost_inr": round(float(cost_inr), 6),
+    }
+    ttl = int(principal.cache_ttl_seconds)
+    entry_id = str(uuid.uuid4())
+    # 1. Exact layer first: no embedding needed, so an identical request moments later hits
+    #    (and exact hits keep working even if the embedding API is down).
+    try:
+        redis = await redis_client.get()
+        entry = json.dumps(
+            {"id": entry_id, "response": response, "model": model_id, "usage": saved_usage}
+        )
+        await redis.set(_exact_key(principal.team_id, p), entry, ex=ttl)
+    except Exception as e:  # noqa: BLE001
+        log.warning("cache exact store failed: %s", type(e).__name__)
+        return
+    # 2. Semantic layer: embedding (~400 ms) + row, then mark the scope as non-empty.
     try:
         embedding = p.embedding or await asyncio.wait_for(embed(p.prompt_text), timeout=10)
-        response = {
-            "message": {"role": "assistant", "content": message["content"]},
-            "finish_reason": "stop",
-        }
-        u = usage or {}
-        saved_usage = {
-            "prompt_tokens": int(u.get("prompt_tokens") or 0),
-            "completion_tokens": int(u.get("completion_tokens") or 0),
-            "total_tokens": int(u.get("total_tokens") or 0),
-            "cost_inr": round(float(cost_inr), 6),
-        }
-        ttl = int(principal.cache_ttl_seconds)
         pool = await pg_pool.get()
         entry_id = await pool.fetchval(
             """
-            insert into semantic_cache (team_id, scope_hash, prompt_hash, prompt_text, entities,
-                                        embedding, response, model, usage, expires_at)
-            values ($1::uuid, $2, $3, $4, $5, $6::vector, $7::jsonb, $8, $9::jsonb,
-                    now() + make_interval(secs => $10))
+            insert into semantic_cache (id, team_id, scope_hash, prompt_hash, prompt_text,
+                                        entities, embedding, response, model, usage, expires_at)
+            values ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::vector, $8::jsonb, $9, $10::jsonb,
+                    now() + make_interval(secs => $11))
             on conflict on constraint semantic_cache_key do update set
                 prompt_text = excluded.prompt_text, entities = excluded.entities,
                 embedding = excluded.embedding, response = excluded.response,
                 model = excluded.model, usage = excluded.usage, expires_at = excluded.expires_at
             returning id
             """,
+            entry_id,
             principal.team_id,
             p.scope_hash,
             p.prompt_hash,
@@ -316,16 +338,9 @@ async def store(
             json.dumps(saved_usage),
             float(ttl),
         )
-        redis = await redis_client.get()
-        entry = json.dumps(
-            {"id": str(entry_id), "response": response, "model": model_id, "usage": saved_usage}
-        )
-        async with redis.pipeline(transaction=False) as pipe:
-            pipe.set(_exact_key(principal.team_id, p), entry, ex=ttl)
-            pipe.set(_scope_key(principal.team_id, p), 1, ex=ttl)
-            await pipe.execute()
+        await redis.set(_scope_key(principal.team_id, p), 1, ex=ttl)
     except Exception as e:  # noqa: BLE001
-        log.warning("cache store failed: %s", type(e).__name__)
+        log.warning("cache semantic store failed: %s", type(e).__name__)
 
 
 async def record_hit(entry_id: str) -> None:

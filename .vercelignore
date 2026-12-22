@@ -1,0 +1,13 @@
+# Only the app code ships to Vercel functions.
+.localdb/
+.venv/
+.claude/
+.github/
+.pytest_cache/
+.ruff_cache/
+tests/
+scripts/
+migrations/
+*.log
+.env
+.env.*

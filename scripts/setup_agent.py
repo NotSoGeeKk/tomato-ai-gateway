@@ -1,8 +1,8 @@
 """One-time setup for the reference refund agent (local dev or a fresh deployment DB).
 
 - creates the "support" team (₹100/month budget, 120 rpm) if missing;
-- creates an API key for the agent and APPENDS it to .env as AGENT_API_KEY (never printed);
-  on Vercel, copy it from .env into the project's environment variables;
+- creates an API key for the agent and APPENDS it as AGENT_API_KEY (never printed) to .env,
+  or to $TOMATO_ENV_FILE (e.g. .env.production.local, which deploy_env.py pushes to Vercel);
 - registers the "refund-agent" prompt (v1 -> production) if missing;
 - seeds the mock orders database (timestamps relative to now).
 
@@ -10,6 +10,7 @@ Usage: uv run python scripts/setup_agent.py [--reset-data-only]
 """
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
@@ -60,10 +61,10 @@ async def ensure_team_and_key() -> str:
         display_prefix(key),
         hash_key(key),
     )
-    env = ROOT / ".env"
+    env = ROOT / os.environ.get("TOMATO_ENV_FILE", ".env")
     with env.open("a") as f:
         f.write(f"\n# reference refund agent (support team)\nAGENT_API_KEY={key}\n")
-    print(f"created agent key {display_prefix(key)}… and appended AGENT_API_KEY to .env")
+    print(f"created agent key {display_prefix(key)}… and appended AGENT_API_KEY to {env.name}")
     return team_id
 
 

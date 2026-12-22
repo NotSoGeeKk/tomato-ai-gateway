@@ -294,3 +294,9 @@ async def test_create_team_and_patch_key_rpm(gateway, control):
     await control.patch(f"/api/control/keys/{key_id}", headers=ADMIN, json={"rpm": 100})
     auth_mod.clear_local_cache()
     assert (await chat(gateway, h)).status_code == 200
+
+
+async def test_tiny_budget_keeps_its_precision(gateway, control):
+    team_id, h = await make_team(gateway, budget_inr=0.00001)
+    assert (await chat(gateway, h)).status_code == 200  # not rounded down to ₹0
+    assert (await chat(gateway, h)).status_code == 429

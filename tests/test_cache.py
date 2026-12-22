@@ -357,3 +357,21 @@ async def test_provider_failure_never_poisons_cache(gateway, monkeypatch):
     for name, fn in originals.items():
         monkeypatch.setattr(registry()[name], "complete", fn)
     assert (await post(gateway, h, body())).headers["x-tomato-cache"] == "miss_empty_scope"
+
+
+async def test_chaos_requests_bypass_the_cache(gateway):
+    _, h = await team(gateway)
+    await post(gateway, h, body())
+    r = await post(gateway, h, body(), **{"X-Tomato-Chaos": "fail-provider=mock-a"})
+    assert r.headers["x-tomato-cache"] == "chaos_test"
+    assert r.headers["x-tomato-provider"] == "mock-b"  # fallback really exercised
+
+
+async def test_exact_layer_works_even_if_embeddings_are_down(gateway, monkeypatch):
+    async def down(text):
+        raise embeddings.EmbeddingError("HTTP 503")
+
+    monkeypatch.setattr("tomato.cache.semantic.embed", down)
+    _, h = await team(gateway)
+    await post(gateway, h, body())
+    assert (await post(gateway, h, body())).headers["x-tomato-cache"] == "hit_exact"

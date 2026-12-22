@@ -16,6 +16,17 @@ uv run python scripts/migrate.py
 
 Docker alternative: `docker compose up -d` (see the comment in `docker-compose.yml`).
 
+## Deploy (Vercel + Neon + Upstash)
+
+```bash
+uv run python scripts/deploy_env.py init      # creates .env.production.local (gitignored)
+# paste DATABASE_URL (Neon pooled), DATABASE_URL_DIRECT (Neon direct), REDIS_URL (Upstash rediss://)
+uv run python scripts/deploy_env.py check
+uv run python scripts/smoke_test.py https://<app>.vercel.app   # grader-style end-to-end checks
+```
+
+Local single-process equivalent of the Vercel routing: `uv run uvicorn tomato.combined:app --port 8020`.
+
 ## Try it
 
 ```bash

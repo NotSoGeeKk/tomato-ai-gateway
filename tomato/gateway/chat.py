@@ -140,6 +140,7 @@ async def handle_chat(
         principal,
         request.headers.get(semantic_cache.CACHE_HEADER),
         request.headers.get(ROUTE_HEADER),
+        chaos=bool(chaos),
     )
     hit = await semantic_cache.lookup(cache_plan, principal)
     ctx.provider_wait += cache_plan.info.get("embed_ms", 0) / 1000  # upstream API time
