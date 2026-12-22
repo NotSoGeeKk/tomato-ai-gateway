@@ -65,7 +65,10 @@
   Singapore; Neon `orange-feather-44429449` Singapore, pgvector 0.8.7). Smoke test 17/17 on production,
   gateway overhead 2-4 ms. GitHub Actions cron verified. Found in prod: pasted keys with trailing
   newlines (settings now trimmed), flaky cache check (truncated replies are never cached, by design)
-- [ ] **G1** admin UI (Jinja + HTMX), **G2** load test (50 streams vs mock), README
+- [x] **G2** load test: 50 concurrent streams. Local p95 overhead 3.3-11.5 ms (pass). Render free (fraction of 1 CPU):
+  p95 9.6 ms @10, 22.6 ms @20, 77.5-98.8 ms @50 (CPU-bound). 2-5% connect failures at the host's edge (not the app).
+  Numbers + method in README
+- [ ] **G1** admin UI: teams, keys, budgets, policies (dashboard + prompts/evals pages exist)
 - [ ] **Bonus** MCP server, Hindi PII, A/B routing, shadow traffic (G3)
 
 ## Walkthrough answers (keep updated)

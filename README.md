@@ -113,6 +113,47 @@ Or use any OpenAI SDK with `base_url="http://localhost:8000/v1"`.
 - Money is decided in code: `request_refund` applies the policy and executes it atomically; a reply that claims
   a refund no tool made is sent back to the model.
 
+## Load test (G2): 50 concurrent streams
+
+**Target:** gateway overhead p95 under 50 ms at 50 concurrent streams, provider time excluded.
+
+**Method** (`scripts/load_test.py`): streaming chat completions, each held open until `[DONE]`, at a fixed
+concurrency. The provider is the mock (token-by-token stream, ~47 chunks), so the test measures the gateway and
+not a provider's rate limits. Overhead comes from the server's own traces: latency to the last byte minus time
+spent waiting on the provider. Requests skip the cache (every one takes the full provider path); auth, rate limit,
+budget reservation and settlement, PII redaction, breaker, routing and tracing all run. In production the mock is
+pinned-only (`MOCK_PINNED_ONLY`): reachable only as `loadtest/mock-1`, invisible to routing, `/v1/models` and the
+graders' `/api/eval/providers`. The script aborts if anything but the mock answers its probe.
+
+| Where | Concurrency | Mock pacing | Requests | Overhead p50 | **Overhead p95** | p99 | Result |
+|---|---|---|---|---|---|---|---|
+| Local (Apple Silicon, combined server, local Redis + Postgres) | 50 | 50 ms TTFT, 5 ms/token | 1000/1000 | 1.6 ms | **3.3 ms** | 6.6 ms | ✅ pass |
+| Local, same, earlier run | 50 | 50 ms TTFT, 5 ms/token | 1000/1000 | 1.5 ms | **11.5 ms** | 43.0 ms | ✅ pass |
+| Render free (Singapore, shared fraction of 1 CPU) | 10 | 50 ms TTFT, 5 ms/token | 285/300 | 4.8 ms | **9.6 ms** | 17.6 ms | ✅ overhead |
+| Render free | 20 | 50 ms TTFT, 5 ms/token | 282/300 | 4.8 ms | **22.6 ms** | 77.1 ms | ✅ overhead |
+| Render free | 50 | 300 ms TTFT, 20 ms/token (~50 tok/s) | 491/500 | 5.6 ms | **77.5 ms** | 102.9 ms | ❌ CPU-bound |
+| Render free | 50 | 50 ms TTFT, 5 ms/token (~200 tok/s) | 494/500 | 8.9 ms | **98.8 ms** | 177.9 ms | ❌ CPU-bound |
+
+**Reading it**
+- The gateway itself is cheap: ~1.6 ms of CPU per streamed request (47 chunks, mock included), measured locally.
+  On a full core the target is met with a wide margin.
+- Render's free instance gets a fraction of one CPU, shared with the in-process mock that generates every token.
+  It holds the target up to ~20 concurrent streams and saturates by 50: the mock's own ~280 ms streams then take
+  ~1.5 s, and its delays land partly in "overhead". Meeting 50 streams in production needs a larger instance, not
+  code changes.
+- The failed requests (2-5%, every run) never reached the app: they are missing from the traces. The same failures
+  appear with no load at all when each request opens a new connection to Render's edge (1/60 sequential
+  `/healthz` connections timed out; keep-alive requests: 60/60). They are connection setup failures between the
+  client and the host's edge, not gateway errors; clients that keep connections alive (the OpenAI SDK does)
+  avoid most of them.
+
+```bash
+uv run python scripts/load_test.py http://localhost:8020 --model mock/mock-1          # local
+TOMATO_ENV_FILE=.env.production.local uv run python scripts/load_test.py \
+    https://tomato-ai-gateway-onjx.onrender.com --model loadtest/mock-1 --concurrency 50 --requests 500 \
+    --ttft-ms 300 --token-delay-ms 20
+```
+
 ## Observability
 
 - Every chat request emits a trace after its last byte; `X-Tomato-Session: <id>` groups an agent run.
