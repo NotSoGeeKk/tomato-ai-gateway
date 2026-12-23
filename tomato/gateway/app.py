@@ -3,9 +3,10 @@
 import logging
 import os
 import uuid
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
 
 from tomato.errors import APIError, install_error_handlers
@@ -22,6 +23,15 @@ app = FastAPI(title="Tomato AI Gateway", version="0.1.0")
 app.add_middleware(TimingMiddleware)
 install_error_handlers(app)
 app.include_router(eval_hooks.router)
+
+
+LANDING = Path(__file__).parent / "static" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+async def landing() -> FileResponse:
+    """What a person opening the live link sees: what this is, where to go, how to call it."""
+    return FileResponse(LANDING, media_type="text/html")
 
 
 @app.get("/healthz")

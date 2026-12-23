@@ -22,6 +22,9 @@ async def test_routes_like_vercel():
         assert (await c.get("/internal/healthz")).json()["service"] == "worker"
         assert (await c.get("/agent/healthz")).json()["service"] == "refund-agent"
         assert (await c.get("/api/eval/providers")).status_code == 200
+        root = await c.get("/")
+        assert root.status_code == 200 and "text/html" in root.headers["content-type"]
+        assert "Tomato AI Gateway" in root.text and "/v1/chat/completions" in root.text
         r = await c.get("/nope")
         assert r.status_code == 404 and r.json()["error"]["type"] == "not_found_error"
 

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato AI Gateway</title>
+<meta name="description" content="Tomato's internal AI platform: an OpenAI-compatible gateway with routing, fallbacks, budgets, caching, guardrails, prompts, evals and tracing.">
+<style>
+  :root { color-scheme: light; --bg:#f6f5f2; --card:#fcfcfb; --ink:#0b0b0b; --ink-2:#52514e;
+          --ink-3:#6f6e69; --line:#e3e1dc; --accent:#2a78d6; --good:#1f8a4c; --code:#efeee9; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --bg:#121211; --card:#1a1a19; --ink:#f0efec; --ink-2:#c3c2b7;
+            --ink-3:#9a998f; --line:#2e2e2b; --accent:#3987e5; --good:#3fb56f; --code:#232321; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:40px 16px 56px; }
+  header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
+  h1 { font-size:26px; margin:0; letter-spacing:-0.01em; }
+  .lead { color:var(--ink-2); margin:10px 0 0; max-width:640px; }
+  .status { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--ink-2);
+            border:1px solid var(--line); border-radius:999px; padding:4px 12px; background:var(--card); }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--ink-3); }
+  .dot.ok { background:var(--good); }
+  .links { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin:28px 0; }
+  .links a { display:block; text-decoration:none; color:inherit; background:var(--card);
+             border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .links a:hover { border-color:var(--accent); }
+  .links b { display:block; font-size:15px; }
+  .links span { color:var(--ink-2); font-size:13px; }
+  h2 { font-size:17px; margin:36px 0 12px; }
+  .features { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; }
+  .feature { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .feature b { display:block; margin-bottom:4px; }
+  .feature p { margin:0; color:var(--ink-2); font-size:14px; }
+  pre { margin:0; background:var(--code); border:1px solid var(--line); border-radius:10px;
+        padding:14px 16px; overflow-x:auto; font:13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  code { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; }
+  .step { color:var(--ink-2); font-size:14px; margin:16px 0 8px; }
+  footer { margin-top:40px; color:var(--ink-3); font-size:13px; }
+  footer a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Tomato AI Gateway</h1>
+    <span class="status" id="status"><span class="dot" id="dot"></span><span id="status-text">Checking…</span></span>
+  </header>
+  <p class="lead">Tomato's internal AI platform. Every team calls one OpenAI-compatible endpoint; the gateway
+    routes to Groq, OpenRouter or Gemini, falls back when a provider fails, enforces budgets and rate
+    limits, caches, redacts personal data, and traces every request.</p>
+
+  <nav class="links" aria-label="Pages">
+    <a href="/admin"><b>Admin console →</b><span>Dashboard, teams and keys, prompts and evals, shadow tests (admin token)</span></a>
+    <a href="/agent"><b>Refund agent →</b><span>The reference agent, running through the gateway</span></a>
+    <a href="/docs"><b>API reference →</b><span>Interactive OpenAPI docs for the gateway</span></a>
+    <a href="https://github.com/NotSoGeeKk/tomato-ai-gateway"><b>Source on GitHub →</b><span>README, ARCHITECTURE.md and tests on GitHub</span></a>
+  </nav>
+
+  <h2>Try it</h2>
+  <p class="step">1. Create a test team and get an API key (test hook):</p>
+  <pre id="ex1">curl -s -X POST <span class="base"></span>/api/eval/team \
+  -H 'Content-Type: application/json' \
+  -d '{"rpm": 60, "budget_inr": 10, "blocked_topics": ["politics"]}'</pre>
+  <p class="step">2. Call it like OpenAI. <code>"auto"</code> routes by the team's policy:</p>
+  <pre>curl -N <span class="base"></span>/v1/chat/completions \
+  -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model": "auto", "stream": true,
+       "messages": [{"role": "user", "content": "How long do refunds take?"}]}'</pre>
+  <p class="step">3. Force a fallback with the chaos header:</p>
+  <pre>curl -s <span class="base"></span>/v1/chat/completions \
+  -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
+  -H 'X-Tomato-Chaos: fail-provider=groq' \
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "hi"}]}' -i | grep -i x-tomato</pre>
+  <p class="step">Or with the OpenAI SDK:</p>
+  <pre>from openai import OpenAI
+client = OpenAI(base_url="<span class="base"></span>/v1", api_key=API_KEY)
+client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "hi"}])</pre>
+
+  <h2>What it does</h2>
+  <section class="features">
+    <div class="feature"><b>Routing and fallbacks</b><p>Cheapest, fastest (live latency) or quality policies and named routes; retries with backoff; circuit breakers shared through Redis.</p></div>
+    <div class="feature"><b>Budgets and rate limits</b><p>Per-key requests per minute; per-team rupee and token budgets, reserved before the call and settled after, in IST periods.</p></div>
+    <div class="feature"><b>Semantic cache</b><p>Exact layer in Redis plus meaning-based matches in pgvector, scoped per team, with a guard so "order 4521" never matches "order 4522".</p></div>
+    <div class="feature"><b>Guardrails</b><p>PII redacted before any provider sees it (including Hindi), blocked topics, JSON-schema validation with one repair.</p></div>
+    <div class="feature"><b>Prompts and evals</b><p>Versioned prompts with labels and one-click promote; eval runs compare versions × models on datasets.</p></div>
+    <div class="feature"><b>Tracing and shadow tests</b><p>A trace per request with cost, latency and gateway overhead; replay real traffic against a candidate model and compare.</p></div>
+  </section>
+
+  <footer>Python · FastAPI · Redis · Postgres + pgvector · <a href="/healthz">health</a> · commit <code id="commit">…</code></footer>
+</main>
+<script>
+  for (const el of document.querySelectorAll(".base")) el.textContent = location.origin;
+  const dot = document.getElementById("dot"), text = document.getElementById("status-text");
+  fetch("/healthz").then(r => r.json()).then(h => {
+    dot.classList.add("ok");
+    document.getElementById("commit").textContent = h.commit || "local";
+    return fetch("/api/eval/providers").then(r => r.ok ? r.json() : null).catch(() => null);
+  }).then(p => {
+    const names = p && Array.isArray(p.providers)
+      ? p.providers.map(x => typeof x === "string" ? x : x.name).filter(Boolean) : [];
+    text.textContent = names.length ? "Online · " + names.join(", ") : "Online";
+  }).catch(() => { text.textContent = "Unreachable"; });
+</script>
+</body>
+</html>
