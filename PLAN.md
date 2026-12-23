@@ -2,7 +2,8 @@
 
 ## Decisions
 - **Python 3.12 + FastAPI**, one repo, separate services as separate Vercel functions.
-- **Deploy: Vercel Hobby (free)** + **Neon** Postgres (pgvector) + **Upstash** Redis, all in one region (us-east).
+- **Deploy: Render** free web service + free Key Value (Vercel and Upstash asked for a card) + **Neon**
+  Postgres (pgvector), all in Singapore. `vercel.json` still works for a serverless deploy.
 - **Providers:** Groq, OpenRouter, Gemini (all via OpenAI-compatible endpoints) + `mock-*` for load/chaos tests.
 - **No always-on workers on Hobby:** background work is HTTP endpoints under `/internal/*` (secret-protected),
   triggered by GitHub Actions cron (free for public repos), by the dashboard before it reads traces,

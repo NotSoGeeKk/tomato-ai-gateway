@@ -6,15 +6,18 @@ single-process server:
 
 With BACKGROUND_JOBS=true the process also runs the background work that serverless hosts
 need a cron for: draining traces into Postgres, advancing eval runs, sweeping expired
-cache entries. Each job is isolated: a failure is logged and retried on the next tick,
-never crashing the server. The GitHub Actions cron keeps calling the same endpoints as a
-backup (and keeps a free instance from sleeping).
+cache entries, and pinging its own public URL so a free instance never sleeps. Idle jobs
+check Redis first, so an idle app lets the database scale to zero. Each job is isolated: a
+failure is logged and retried on the next tick, never crashing the server. The GitHub
+Actions cron calls the same endpoints as a backup.
 """
 
 import asyncio
 import logging
+import os
 from collections.abc import Awaitable, Callable
 
+import httpx
 from starlette.types import Receive, Scope, Send
 
 from tomato.agent.app import app as agent_app
@@ -61,9 +64,9 @@ async def _drain() -> None:
 
 
 async def _evals() -> None:
-    from tomato.evals.runner import tick
+    from tomato.evals.runner import tick_if_pending
 
-    await tick(max_seconds=8.0)
+    await tick_if_pending(max_seconds=8.0)
 
 
 async def _shadow() -> None:
@@ -85,7 +88,20 @@ def jobs() -> list[tuple[str, float, Callable[[], Awaitable[None]]]]:
         ("eval-tick", s.bg_eval_tick_every_s, _evals),
         ("cache-sweep", s.bg_cache_sweep_every_s, _sweep),
         ("shadow", s.bg_shadow_every_s, _shadow),
+        *([("keepalive", s.keepalive_every_s, _keepalive)] if keepalive_url() else []),
     ]
+
+
+def keepalive_url() -> str:
+    url = get_settings().keepalive_url or os.environ.get("RENDER_EXTERNAL_URL", "")
+    return "" if url.lower() == "off" else url.rstrip("/")
+
+
+async def _keepalive() -> None:
+    # A request to our own public URL comes back in through the host's edge, which counts
+    # as inbound traffic, so a free instance never reaches its 15-minute sleep timer.
+    async with httpx.AsyncClient(timeout=30) as client:
+        await client.get(f"{keepalive_url()}/healthz")
 
 
 async def _run_forever(name: str, every: float, fn: Callable[[], Awaitable[None]]) -> None:

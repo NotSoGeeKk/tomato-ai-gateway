@@ -136,8 +136,17 @@ class Settings(BaseSettings):
     access_log: bool = False
     bg_trace_drain_every_s: float = 5.0
     bg_eval_tick_every_s: float = 10.0
-    bg_cache_sweep_every_s: float = 600.0
+    # Neon's free plan has 100 CU-hours a month and a compute sleeps after 5 idle minutes.
+    # Idle background jobs therefore check Redis first and touch Postgres only when there is
+    # work, plus one safety check per hour (an eval run whose flag was lost still finishes).
+    bg_eval_idle_check_s: float = 3600.0
+    bg_cache_sweep_every_s: float = 21600.0  # expired rows are already ignored by lookups
     bg_shadow_every_s: float = 10.0
+    # Free Render instances sleep after 15 idle minutes (a ~30 s cold start). The process
+    # pings its own public URL so the live link answers at once. Empty: use Render's
+    # RENDER_EXTERNAL_URL when present; "off" disables it.
+    keepalive_url: str = ""
+    keepalive_every_s: float = 600.0
 
     # Shadow traffic (G3): sampled requests replayed against a candidate model
     shadow_stream: str = "tomato:shadow"

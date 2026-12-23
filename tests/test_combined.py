@@ -66,3 +66,74 @@ async def test_no_background_jobs_by_default(monkeypatch):
     monkeypatch.setattr(combined, "jobs", lambda: [("x", 0.01, lambda: called.append(1))])
     await _lifespan_cycle(0.1)
     assert called == []
+
+
+# --- staying inside the free tiers: idle jobs leave Postgres alone; the instance stays awake
+
+
+async def test_idle_eval_tick_skips_postgres_until_flagged(monkeypatch):
+    from tomato.evals import runner
+    from tomato.resources import redis_client
+
+    redis = await redis_client.get()
+    await redis.delete(runner.PENDING_KEY)
+    remaining = {"n": 0}
+    ticks = []
+
+    async def fake_tick(max_seconds):
+        ticks.append(max_seconds)
+        if remaining.get("bump"):  # a new run is queued while this tick runs
+            await runner.mark_pending()
+        return {"remaining": remaining["n"]}
+
+    monkeypatch.setattr(runner, "tick", fake_tick)
+    monkeypatch.setattr(runner, "_last_full_check", 0.0)
+    assert await runner.tick_if_pending() is not None  # first tick after start: full check
+    assert await runner.tick_if_pending() is None and len(ticks) == 1  # idle: no query
+
+    await runner.mark_pending()  # a run was created
+    await runner.tick_if_pending()
+    assert len(ticks) == 2 and await redis.get(runner.PENDING_KEY) is None  # done: cleared
+
+    await runner.mark_pending()
+    remaining["bump"] = True
+    await runner.tick_if_pending()
+    assert await redis.get(runner.PENDING_KEY) is not None  # new run during the tick: kept
+    remaining["bump"] = False
+
+    await redis.delete(runner.PENDING_KEY)
+    monkeypatch.setattr(runner, "_last_full_check", 1.0)  # long ago: the hourly check is due
+    remaining["n"] = 3  # work found without a flag (e.g. Redis restarted)
+    await runner.tick_if_pending()
+    assert await redis.get(runner.PENDING_KEY) is not None  # keeps ticking until done
+    await redis.delete(runner.PENDING_KEY)
+
+
+async def test_creating_an_eval_run_sets_the_flag(gateway, control):
+    from tests.conftest import ADMIN
+    from tests.test_prompts_evals import make_dataset, make_prompt, new_team
+    from tomato.evals import runner
+    from tomato.resources import redis_client
+
+    redis = await redis_client.get()
+    await redis.delete(runner.PENDING_KEY)
+    team_id, _ = await new_team(gateway)
+    pid, _ = await make_prompt(control, team_id)
+    ds = await make_dataset(control, team_id)
+    body = {"dataset_id": ds, "prompt_id": pid, "versions": [1], "models": ["mock-a/mock-1"]}
+    r = await control.post("/api/control/evals/runs", headers=ADMIN, json=body)
+    assert r.status_code == 200
+    assert await redis.get(runner.PENDING_KEY) is not None
+    await runner.tick(max_seconds=5)  # finish it so other tests start from an empty queue
+    await redis.delete(runner.PENDING_KEY)
+
+
+def test_keepalive_job_only_with_a_public_url(monkeypatch):
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    monkeypatch.setattr(get_settings(), "keepalive_url", "")
+    assert "keepalive" not in [n for n, _, _ in combined.jobs()]
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://x.onrender.com/")
+    assert combined.keepalive_url() == "https://x.onrender.com"
+    assert "keepalive" in [n for n, _, _ in combined.jobs()]
+    monkeypatch.setattr(get_settings(), "keepalive_url", "off")
+    assert "keepalive" not in [n for n, _, _ in combined.jobs()]

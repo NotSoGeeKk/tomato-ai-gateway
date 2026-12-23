@@ -36,7 +36,7 @@ from tomato.errors import APIError, invalid_request
 from tomato.evals import scorers
 from tomato.keys import display_prefix, hash_key
 from tomato.providers import available_models
-from tomato.resources import pg_pool
+from tomato.resources import pg_pool, redis_client
 
 log = logging.getLogger("tomato.evals")
 
@@ -138,7 +138,43 @@ async def create_run(
             [(run_id, c["id"], v, m) for c in cases for v in versions for m in models],
         )
     await ensure_eval_key(str(ds["team_id"]))
+    await mark_pending()
     return {"id": str(run_id), "results": total, "status": "queued"}
+
+
+# --- "is there work?" flag: lets idle background ticks skip Postgres entirely ---------------
+
+PENDING_KEY = "tomato:evals:pending"
+# Delete the flag only if no new run set it while the tick was running.
+_CLEAR_IF_UNCHANGED = """
+if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end
+return 0
+"""
+_last_full_check = 0.0
+
+
+async def mark_pending() -> None:
+    redis = await redis_client.get()
+    await redis.incr(PENDING_KEY)
+
+
+async def tick_if_pending(max_seconds: float = 8.0) -> dict[str, Any] | None:
+    """Background tick: query Postgres only when a run was queued, or once per idle period."""
+    global _last_full_check
+    redis = await redis_client.get()
+    seen = await redis.get(PENDING_KEY)
+    now = time.monotonic()
+    due = _last_full_check == 0.0 or now - _last_full_check >= get_settings().bg_eval_idle_check_s
+    if seen is None and not due:
+        return None
+    _last_full_check = now
+    stats = await tick(max_seconds=max_seconds)
+    if stats["remaining"]:
+        if seen is None:
+            await mark_pending()  # found work without a flag: keep ticking until it is done
+    elif seen is not None:
+        await redis.eval(_CLEAR_IF_UNCHANGED, 1, PENDING_KEY, seen)
+    return stats
 
 
 # --- executing ---------------------------------------------------------------------------

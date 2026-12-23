@@ -57,6 +57,9 @@ async def _make_pool() -> asyncpg.Pool:
         max_size=5,
         statement_cache_size=0,
         command_timeout=10,
+        # Idle connections are closed after a minute, so an idle app never holds the
+        # database awake (Neon scales to zero after 5 minutes without activity).
+        max_inactive_connection_lifetime=60,
     )
 
 
